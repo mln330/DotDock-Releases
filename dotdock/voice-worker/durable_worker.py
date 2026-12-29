@@ -71,7 +71,7 @@ class Worker:
         with self.call('context',a) as r:
             x=json.loads(r.read(2049))
         timing('HTTP context complete',started)
-        if x['box']!=box or x['request_id']!=request or x['state'] not in ('uploaded','claimed') or not hexstr(x['owner'],64) or not hexstr(x['scope'],32) or not hexstr(x['grant'],32) or not isinstance(x['revision'],int) or x['revision']<3 or not millis()<x['expires']<=millis()+120000:raise ValueError('context')
+        if x['box']!=box or x['request_id']!=request or x['state'] not in ('uploaded','claimed') or not hexstr(x['owner'],64) or not hexstr(x['scope'],32) or not hexstr(x['grant'],32) or not isinstance(x['revision'],int) or x['revision']<3 or not millis()<x['expires']<=millis()+300000:raise ValueError('context')
         return RequestBinding(self.origin,x['scope'],x['owner'],box,x['revision'],x['grant'],x['expires'],request),x['state']
     def active(self,b):
         try:
@@ -105,6 +105,8 @@ class Worker:
             timing('sealed receive including guards',started)
         try:
             self.stage='asr_init';t=time.perf_counter();recognizer=model.result();timing('ASR model wait',t)
+            self.stage='pre_asr_guard';
+            if not self.active(b):raise ValueError('revoked')
             self.stage='asr_inference';t=time.perf_counter();text=recognizer.transcribe(plain);timing('ASR inference',t)
             self.stage='post_asr_guard'
             if not self.active(b):raise ValueError('revoked')
@@ -115,7 +117,7 @@ class Worker:
         finally:plain[:]=b'\0'*len(plain)
     def audio(self,box,request,spoken,expected,exact_binding=None):
         self.stage='audio_context';b,state=self.context(box,request)
-        if state!='claimed' or (exact_binding is not None and b!=exact_binding) or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
+        if state!='claimed' or (exact_binding is not None and b!=exact_binding) or not isinstance(spoken,str) or not 0<len(spoken.encode('utf-8'))<=160 or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
         self.stage='tts';t=time.perf_counter();out=speak(spoken);decode(out);timing('TTS local',t);digest=hashlib.sha256(out).hexdigest()
         self.stage='post_tts_guard'
         if not self.active(b):raise ValueError('revoked')

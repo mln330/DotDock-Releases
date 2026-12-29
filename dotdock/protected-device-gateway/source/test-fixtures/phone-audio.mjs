@@ -3,8 +3,8 @@
 const enc=new TextEncoder(), hex=(a)=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
 const unhex=(s)=>new Uint8Array(s.match(/../g).map(x=>parseInt(x,16)));
 const ishex=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
-const secure=(g,now)=>{
- if(!g||Object.keys(g).sort().join(',')!=='box,expires,grant,origin,owner,recipient,scope'||!ishex(g.box,32)||!ishex(g.owner,64)||!ishex(g.scope,32)||!ishex(g.grant,32)||!ishex(g.recipient,130)||!g.recipient.startsWith('04')||!Number.isSafeInteger(g.expires)||g.expires<=now||g.expires-now>120000)throw Error('grant');
+const secure=(g,now,maxLifetime=120000)=>{
+ if(!g||Object.keys(g).sort().join(',')!=='box,expires,grant,origin,owner,recipient,scope'||!ishex(g.box,32)||!ishex(g.owner,64)||!ishex(g.scope,32)||!ishex(g.grant,32)||!ishex(g.recipient,130)||!g.recipient.startsWith('04')||!Number.isSafeInteger(g.expires)||g.expires<=now||g.expires-now>maxLifetime)throw Error('grant');
  const u=new URL(g.origin);if(u.protocol!=='https:'||u.origin!==g.origin)throw Error('origin');return g;
 };
 export function canonicalWav(input,rate){
@@ -28,8 +28,8 @@ export function canonicalWav(input,rate){
  }
  return new Uint8Array(b);
 }
-export async function sealPhoneAudio(grant,wav,now=Date.now()){
- const g=secure(grant,now);
+export async function sealPhoneAudio(grant,wav,now=Date.now(),maxLifetime=120000){
+ const g=secure(grant,now,maxLifetime);
  if(!(wav instanceof Uint8Array)||wav.length<3244||wav.length>320044||wav.length%2)throw Error('wav bounds');
  const kp=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);
  const remote=await crypto.subtle.importKey('raw',unhex(g.recipient),{name:'ECDH',namedCurve:'P-256'},false,[]);

@@ -61,7 +61,7 @@ std::atomic<unsigned> current{0};
 // UI gesture only: 0 idle, 1 explicitly recording, 2 stopped, 3 cancelled.
 // No always-on or remote microphone; only the actual native Talk control.
 std::atomic<unsigned> captureState{0};
-std::atomic<bool> nativeReady{false},captureInFlight{false},captureLimit{false},captureCancelled{false},unlinkRequested{false};
+std::atomic<bool> nativeReady{false},captureInFlight{false},captureLimit{false},captureCancelled{false},voiceCancelRequested{false},unlinkRequested{false};
 TaskHandle_t captureTask=nullptr;QueueHandle_t captureResults=nullptr;
 std::mutex gestureGate;
 struct CapturePacket {wisp::os::LargeBuffer data;};
@@ -71,9 +71,9 @@ bool audioGesture(Gesture action){
  std::lock_guard lock(gestureGate);
  if(action==Gesture::Start){
   unsigned expected=0;if(!captureTask||!nativeReady.exchange(false)||!captureState.compare_exchange_strong(expected,1))return false;
-  ota_interrupt_check();captureLimit.store(false);captureCancelled.store(false);captureInFlight.store(true);xTaskNotifyGive(captureTask);return true;
+  ota_interrupt_check();captureLimit.store(false);captureCancelled.store(false);voiceCancelRequested.store(false);captureInFlight.store(true);xTaskNotifyGive(captureTask);return true;
  }
- if(action==Gesture::Cancel)captureCancelled.store(true);
+ if(action==Gesture::Cancel){captureCancelled.store(true);voiceCancelRequested.store(true);return true;}
  unsigned expected=1;
  if(captureState.compare_exchange_strong(expected,action==Gesture::Stop?2:3))return true;
  return action==Gesture::Stop&&captureLimit.load();
@@ -86,7 +86,7 @@ wisp::os::LargeBuffer capture(wisp::app::App& app){
  if(ok)ok=bool(audio->open({16000,1}));
  if(ok){
   const auto start=esp_timer_get_time();
-  while(captureState.load()==1&&count<160000&&esp_timer_get_time()-start<10000000){
+  while(captureState.load()==1&&!captureCancelled.load()&&count<160000&&esp_timer_get_time()-start<10000000){
    if(app.power_manager()&&app.power_manager()->standby()){captureCancelled.store(true);unsigned expected=1;captureState.compare_exchange_strong(expected,3);break;}
    const auto cap=std::min<size_t>(320,160000-count);
    const auto n=audio->read(reinterpret_cast<int16_t*>(data.data()+44)+count,cap);
@@ -112,10 +112,11 @@ void captureWorker(void* raw){
   }
  }
 }
-bool play(wisp::app::App& app,std::vector<uint8_t>& raw){
+uint64_t trustedNow(wisp::app::App& app);
+bool play(wisp::app::App& app,std::vector<uint8_t>& raw,uint64_t expiry){
  const auto out=app.registry().get<wisp::hal::AudioOut>("audio_out.main");
- bool ok=ddprod::validWav(raw)&&out&&bool(out->open({16000,1}));
- if(ok){size_t offset=0,n=(raw.size()-44)/2;while(offset<n&&!unlinkRequested.load()){const size_t cap=std::min<size_t>(320,n-offset);
+ const auto started=trustedNow(app);bool ok=ddprod::withinReplyLease(started,expiry)&&!voiceCancelRequested.load()&&ddprod::validWav(raw)&&out&&bool(out->open({16000,1}));
+ if(ok){size_t offset=0,n=(raw.size()-44)/2;while(offset<n&&!unlinkRequested.load()&&!voiceCancelRequested.load()){const auto now=trustedNow(app);if(!ddprod::withinReplyLease(now,expiry))break;const size_t cap=std::min<size_t>(320,n-offset);
    const auto count=out->write(reinterpret_cast<const int16_t*>(raw.data()+44)+offset,cap);
    if(!count||!count.value()||count.value()>cap){ok=false;break;}offset+=count.value();
   }if(offset<n)ok=false;out->close();}
@@ -143,21 +144,21 @@ void unlinkUi(wisp::app::App& app,Home::UnlinkUi state){
  app.ui()->run_blocking([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_unlink_state(state);});
 }
 void voice(wisp::app::App& app,Voice state){
- (void)app.ui()->post([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
+ (void)app.ui()->post([&app,state]{if((state==Voice::WaitingNative||state==Voice::Connecting)&&voiceCancelRequested.load())return;if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
 }
 void voiceStage(wisp::app::App& app,ddprod::VoicePollStage stage){
  const auto progress=stage==ddprod::VoicePollStage::Queued?Home::NativeVoiceProgress::Queued:
                      stage==ddprod::VoicePollStage::Processing?Home::NativeVoiceProgress::Processing:
                      stage==ddprod::VoicePollStage::Failed?Home::NativeVoiceProgress::Failed:Home::NativeVoiceProgress::Unknown;
- (void)app.ui()->post([&app,progress]{if(auto* h=panel(app))h->dotdock_panel().set_native_voice_progress(progress);});
+ (void)app.ui()->post([&app,progress]{if(!voiceCancelRequested.load())if(auto* h=panel(app))h->dotdock_panel().set_native_voice_progress(progress);});
 }
 bool render(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view view,bool exactVoice){
- if(!securePanelReady()||unlinkRequested.load())return false;
+ if(!securePanelReady()||unlinkRequested.load()||(exactVoice&&voiceCancelRequested.load()))return false;
  bool result=false;
  // Worker owns runtime, and is blocked while UI uses it. No concurrent
  // crypto or LVGL calls; never acknowledge mere layout or screenshot.
  app.ui()->run_blocking([&]{
-  auto* h=panel(app);if(!h||!securePanelReady()||unlinkRequested.load())return;
+  auto* h=panel(app);if(!h||!securePanelReady()||unlinkRequested.load()||(exactVoice&&voiceCancelRequested.load()))return;
   if(exactVoice&&lv_screen_active()!=h->screen())return;
   if(!runtime.renderPrivate(h->dotdock_panel(),view,true))return;
   result=!exactVoice||app.ui()->verify_full_panel_frame();
@@ -399,8 +400,8 @@ void run(void* raw){
    if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){
     nativeReady.store(false);captureInFlight.store(false);
     auto data=std::move(p->data);delete p;painted=false;rendered=false;pending.clear();nextPlayback=0;
-    if(data.ok()&&!unlinkRequested.load()&&!captureCancelled.load()){const bool sent=runtime.submitNativeAudio(data.span());ddmail::wipe(data.span());voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
-    else {runtime.cancelNativeIntent();if(data.ok())ddmail::wipe(data.span());voice(app,Voice::Unavailable);}
+    if(data.ok()&&!unlinkRequested.load()&&!captureCancelled.load()){const bool sent=runtime.submitNativeAudio(data.span(),[]{return voiceCancelRequested.load()||unlinkRequested.load();});ddmail::wipe(data.span());if(!voiceCancelRequested.load())voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
+    else {if(data.ok())ddmail::wipe(data.span());if(!voiceCancelRequested.load()){runtime.cancelNativeIntent();voice(app,Voice::Unavailable);}}
 #ifdef DOTDOCK_VOICE_PREWAKE
     intentAttempted=false;
 #endif
@@ -408,9 +409,13 @@ void run(void* raw){
 #ifdef DOTDOCK_VOICE_PREWAKE
    if(captureInFlight.load()){vTaskDelay(pdMS_TO_TICKS(25));continue;}
    // Capture task failure/queue failure may clear in-flight without a packet.
-   if(intentAttempted){runtime.cancelNativeIntent();intentAttempted=false;}
+   if(intentAttempted){if(!voiceCancelRequested.load())runtime.cancelNativeIntent();intentAttempted=false;}
 #endif
-   nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));
+   if(voiceCancelRequested.exchange(false)){
+    const bool cancelled=runtime.cancelNativeIntent();for(volatile char& ch:pending)ch=0;pending.clear();painted=rendered=false;nextPlayback=0;
+    voice(app,cancelled?Voice::Idle:Voice::Unavailable);continue;
+   }
+   nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&runtime.nativeVoiceAvailable()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));
   }
   if(!runtime.nativeAudioEnabled()&&!pending.empty()&&runtime.waitingVoice()&&render(app,runtime,pending,true)){
    rendered=runtime.renderedVoice();if(rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
@@ -425,8 +430,8 @@ void run(void* raw){
    seen=step;
   }
   if(!before&&runtime.waitingVoice()){rendered=false;painted=false;voice(app,runtime.nativeAudioEnabled()?Voice::WaitingNative:Voice::WaitingPhone);}
-  if(before&&!runtime.waitingVoice()){painted=false;voice(app,rendered?Voice::Idle:Voice::TimedOut);for(volatile char& ch:pending)ch=0;pending.clear();}
-  if(unlinkRequested.load()){for(volatile char& ch:view)ch=0;view.clear();continue;}
+  if(before&&!runtime.waitingVoice()){painted=false;voice(app,rendered?Voice::Idle:runtime.takeVoiceFailed()?Voice::RelayFailed:Voice::TimedOut);for(volatile char& ch:pending)ch=0;pending.clear();}
+  if(unlinkRequested.load()||voiceCancelRequested.load()){for(volatile char& ch:view)ch=0;view.clear();continue;}
   if(got){
    if(runtime.waitingVoice()){
     pending=std::move(view);
@@ -441,7 +446,7 @@ void run(void* raw){
    if(!painted&&!pending.empty()&&render(app,runtime,pending,true)){painted=true;for(volatile char& ch:pending)ch=0;pending.clear();}
    const auto now=trustedNow(app);
    if(painted&&now>=nextPlayback){nextPlayback=now+2000;std::vector<uint8_t> raw;
-    if(runtime.fetchNativePlayback(raw)){if(!unlinkRequested.load()&&play(app,raw))rendered=runtime.renderedVoice();else ddmail::wipe(raw);}
+    if(runtime.fetchNativePlayback(raw)){if(!unlinkRequested.load()&&!voiceCancelRequested.load()&&play(app,raw,runtime.voiceReplyExpiry()))rendered=runtime.renderedVoice();else ddmail::wipe(raw);}
    }
   }
   vTaskDelay(pdMS_TO_TICKS(runtime.nativeAudioEnabled()?25:150));

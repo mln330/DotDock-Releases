@@ -26,24 +26,31 @@ const eventClaimGuard=`EXISTS(SELECT 1 FROM durable_event_outbox e JOIN durable_
 const activeStates="('requested','offered','uploading','uploaded','claimed')";
 export const voiceText=(origin,owner,box,ts,nonce)=>['dotdock/durable/voice/request/v1',origin,owner,box,ts,nonce].join('\n');
 export const intentText=(origin,owner,box,ts,nonce)=>['dotdock/durable/voice/intent/v1',origin,owner,box,ts,nonce].join('\n');
+export const intentTextV2=(origin,owner,box,ts,nonce)=>['dotdock/durable/voice/intent/v2',origin,owner,box,ts,nonce].join('\n');
 export const workerWaitText=(origin,box,request,ts,nonce)=>['dotdock/durable/worker/wait/v1',origin,box,request,ts,nonce].join('\n');
 export const claimText=(origin,r,ts,nonce)=>['dotdock/durable/voice/claim/v1',origin,r.scope,r.owner,r.box,r.request_id,r.grant_id,r.expires,ts,nonce].join('\n');
 async function mac(key,txt){must(hex(key,64));const k=await crypto.subtle.importKey('raw',bytes(key),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hx(await crypto.subtle.sign('HMAC',k,E.encode(txt)))}
 export class DurableVoice{
  constructor(db,wrap,origin,worker){must(hex(wrap,64)&&/^https:\/\/[a-z0-9.-]+$/.test(origin)&&worker&&hex(worker.keyId,32)&&hex(worker.key,64)&&hex(worker.recipient,130)&&worker.recipient.startsWith('04'));this.db=db;this.wrap=wrap;this.origin=origin;this.worker=worker;}
  async row(id,now,field='request_id'){must(hex(id,32)&&['request_id','grant_id'].includes(field));const r=await this.db.prepare(`SELECT * FROM durable_voice WHERE ${field}=? AND expires>?`).bind(id,now).first();must(r);return r}
+ async expireDue(){
+  // DB time is the authority. Only existing authenticated activity invokes
+  // this cleanup; no idle model wake or extra external service.
+  await this.db.prepare(`UPDATE durable_voice SET state='revoked',epk='',iv='',length=0,cipher='' WHERE state IN ${activeStates} AND (expires<=${dbNow} OR EXISTS(SELECT 1 FROM durable_voice_reply r WHERE r.request_id=durable_voice.request_id AND r.expires<=${dbNow}))`).bind().run();
+ }
  async cleanup(now){
   // No automatic re-recording: expire grants, delete ciphertext, retain bounded tombstone.
-  await this.db.prepare(`UPDATE durable_voice SET state='revoked',epk='',iv='',length=0,cipher='' WHERE expires<=? AND state IN ${activeStates}`).bind(now).run();
+  await this.expireDue();
   await this.db.prepare("DELETE FROM durable_voice WHERE expires<? AND state IN ('complete','revoked')").bind(now-86400000).run();
  }
- async request(a,now=Date.now(),fixedProbe=false,prewake=false,intent=false){
+ async request(a,now=Date.now(),fixedProbe=false,prewake=false,intent=false,longIntent=false){
+  must(!longIntent||intent&&!fixedProbe);
   must(!fixedProbe||!prewake);
   must(exact(a,['box','ts','nonce','proof'])&&hex(a.box,32)&&hex(a.nonce,32)&&time(a.ts)&&time(now)&&Math.abs(a.ts-now)<=30000);
   const l=await this.db.prepare("SELECT * FROM durable_link WHERE box=? AND phase='active'").bind(a.box).first();must(l);
-  const k=await openKeys(l,this.wrap);must(safeEq(a.proof,await mac(k.reader,((prewake||intent)?intentText:voiceText)(this.origin,l.owner,l.box,a.ts,a.nonce))));
+  const k=await openKeys(l,this.wrap);must(safeEq(a.proof,await mac(k.reader,(longIntent?intentTextV2:(prewake||intent)?intentText:voiceText)(this.origin,l.owner,l.box,a.ts,a.nonce))));
   await this.cleanup(now);
-  const req=rnd(),grant=rnd(),scope=rnd(),receipt=rnd(),expires=now+120000;
+  const req=rnd(),grant=rnd(),scope=rnd(),receipt=rnd(),expires=now+(longIntent?300000:120000);
   const armedGuard=prewake?` AND EXISTS(SELECT 1 FROM durable_event_subscription s WHERE s.box=? AND s.owner=? AND s.revision=? AND s.state='armed' AND s.expires>${dbNow})`:"";
   const probeGuard=fixedProbe?" AND EXISTS(SELECT 1 FROM durable_voice_probe p WHERE p.box=? AND p.owner=? AND p.revision=? AND p.request_id='' AND p.expires>?)":"";
   const res=await this.db.batch([
@@ -63,7 +70,7 @@ export class DurableVoice{
  // call only after the OS microphone-permission gesture, not on page load.
  async offer(owner,request,now=Date.now()){
   must(hex(owner,64));const r=await this.row(request,now);must(r.owner===owner&&r.worker_key_id===this.worker.keyId);
-  const u=await this.db.prepare(`UPDATE durable_voice SET state='offered' WHERE request_id=? AND owner=? AND expires>? AND state='requested' AND ${lease}`).bind(request,owner,now,...args(r)).run();must(u.meta.changes===1);
+  const u=await this.db.prepare(`UPDATE durable_voice SET state='offered' WHERE request_id=? AND owner=? AND expires>? AND state='requested' AND expires>${dbNow} AND ${lease}`).bind(request,owner,now,...args(r)).run();must(u.meta.changes===1);
   return {origin:this.origin,scope:r.scope,owner:r.owner,box:r.box,grant:r.grant_id,expires:r.expires,recipient:r.recipient};
  }
  // Bounded adapter receives already length-checked byte buffer; actual HTTP
@@ -83,6 +90,7 @@ export class DurableVoice{
  async workerWait(a,events,signal,now=Date.now(),windowMs=8000){
   must(exact(a,['box','request_id','ts','nonce','proof'])&&hex(a.box,32)&&hex(a.request_id,32)&&hex(a.nonce,32)&&time(a.ts)&&Math.abs(a.ts-now)<=30000&&windowMs>0&&windowMs<=8000);
   must(safeEq(a.proof,await mac(this.worker.key,workerWaitText(this.origin,a.box,a.request_id,a.ts,a.nonce))));
+  await this.expireDue();
   const {slot,started}=await events.reserveWait(a.box,a.request_id,this.worker.keyId,a.nonce,a.ts);
   const stop=Math.min(Date.now()+windowMs,started+24000);
   try{while(!signal?.aborted){
@@ -132,5 +140,8 @@ export class DurableVoice{
   const r=await this.row(request,now);must(r.owner===owner);
   const x=await this.db.prepare(`UPDATE durable_voice SET state='complete' WHERE request_id=? AND owner=? AND state='claimed' AND expires>? AND ${lease}`).bind(request,owner,now,...args(r)).run();must(x.meta.changes===1);return true;
  }
- async cancel(owner,request){must(hex(owner,64)&&hex(request,32));const x=await this.db.prepare("UPDATE durable_voice SET state='revoked',epk='',iv='',length=0,cipher='' WHERE owner=? AND request_id=? AND state!='revoked' RETURNING request_id").bind(owner,request).first();must(x?.request_id===request);return true;}
+ async cancel(owner,request){must(hex(owner,64)&&hex(request,32));const x=await this.db.prepare("UPDATE durable_voice SET state='revoked',epk='',iv='',length=0,cipher='' WHERE owner=? AND request_id=? AND state!='revoked' RETURNING request_id").bind(owner,request).first();
+  if(x?.request_id===request)return true;
+  const old=await this.db.prepare("SELECT request_id FROM durable_voice WHERE owner=? AND request_id=? AND state='revoked'").bind(owner,request).first();must(old?.request_id===request);return true;
+ }
 }

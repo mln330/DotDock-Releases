@@ -1,5 +1,6 @@
 // Local production candidate: synthetic reply fixture only. No user data,
 // actual model invocation, HTTP, Site access changes, or third-party calls.
+import {dbNow} from './durable-voice.mjs';
 import {publicView,publicText} from './public-view.mjs';
 import {openKeys,encodeView} from './durable-d1.mjs';
 const E=new TextEncoder();
@@ -12,7 +13,7 @@ const validTime=(t,n)=>Number.isSafeInteger(t)&&Number.isSafeInteger(n)&&Math.ab
 const eq=(a,b)=>{if(!hex(a,64)||!hex(b,64))return false;let v=0;for(let i=0;i<64;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0};
 const lease="EXISTS(SELECT 1 FROM durable_link WHERE box=? AND owner=? AND revision=? AND phase='active')";
 const args=r=>[r.box,r.owner,r.revision];
-const readyVoice="EXISTS(SELECT 1 FROM durable_voice WHERE request_id=? AND owner=? AND box=? AND revision=? AND state='claimed' AND expires>?)";
+const readyVoice=`EXISTS(SELECT 1 FROM durable_voice WHERE request_id=? AND owner=? AND box=? AND revision=? AND state='claimed' AND expires>? AND expires>${dbNow})`;
 function vv(r,t){return [r.request_id,r.owner,r.box,r.revision,t]}
 async function sha(b){return hx(await crypto.subtle.digest('SHA-256',b))}
 async function mac(key,txt){const k=await crypto.subtle.importKey('raw',bytes(key),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hx(await crypto.subtle.sign('HMAC',k,E.encode(txt)))}
@@ -34,7 +35,7 @@ async function audioKey(worker,origin,r){
 }
 export class DurableReply{
  constructor(db,wrap,origin,worker){must(hex(wrap,64)&&hex(worker.key,64)&&hex(worker.keyId,32));Object.assign(this,{db,wrap,origin,worker})}
- async req(id,now){must(hex(id,32));const r=await this.db.prepare("SELECT * FROM durable_voice WHERE request_id=? AND state='claimed' AND expires>?").bind(id,now).first();must(r);return r}
+ async req(id,now){must(hex(id,32));const r=await this.db.prepare(`SELECT * FROM durable_voice WHERE request_id=? AND state='claimed' AND expires>? AND expires>${dbNow}`).bind(id,now).first();must(r);return r}
  async link(r){const l=await this.db.prepare("SELECT * FROM durable_link WHERE box=? AND owner=? AND revision=? AND phase='active'").bind(...args(r)).first();must(l);return l}
  async reply(r,now){const x=await this.db.prepare('SELECT * FROM durable_voice_reply WHERE request_id=? AND box=? AND owner=? AND revision=? AND expires>?').bind(r.request_id,r.box,r.owner,r.revision,now).first();must(x);return x}
  async publishSynthetic(owner,req,view,spoken,now=Date.now()){
@@ -48,11 +49,12 @@ export class DurableReply{
  async publishWire(owner,req,view,spoken,now){
   const raw=JSON.stringify(view);must(E.encode(raw).length<=6144);
   const r=await this.req(req,now);must(r.owner===owner);const l=await this.link(r),k=await openKeys(l,this.wrap),seq=l.seq+1,pub=rnd();must(Number.isSafeInteger(seq));
-  const wire=await encodeView(k,seq,raw,now,r.expires),digest=await sha(E.encode(spoken));
+  const replyExpiry=Math.min(r.expires,now+120000);
+  const wire=await encodeView(k,seq,raw,now,replyExpiry),digest=await sha(E.encode(spoken));
   const guard="EXISTS(SELECT 1 FROM durable_link WHERE box=? AND owner=? AND revision=? AND phase='active' AND seq=? AND publish_id=?)";
   const result=await this.db.batch([
    this.db.prepare(`UPDATE durable_link SET seq=?,publish_id=? WHERE box=? AND owner=? AND revision=? AND phase='active' AND seq=? AND ${readyVoice} AND NOT EXISTS(SELECT 1 FROM durable_voice_reply WHERE request_id=?)`).bind(seq,pub,...args(r),l.seq,...vv(r,now),req),
-   this.db.prepare(`INSERT INTO durable_voice_reply(request_id,box,owner,revision,expires,seq,wire,spoken_digest,audio_state) SELECT ?,?,?,?,?,?,?,?,'waiting' WHERE ${guard} AND ${readyVoice}`).bind(req,r.box,owner,r.revision,r.expires,seq,wire,digest,...args(r),seq,pub,...vv(r,now))
+   this.db.prepare(`INSERT INTO durable_voice_reply(request_id,box,owner,revision,expires,seq,wire,spoken_digest,audio_state) SELECT ?,?,?,?,?,?,?,?,'waiting' WHERE ${guard} AND ${readyVoice}`).bind(req,r.box,owner,r.revision,replyExpiry,seq,wire,digest,...args(r),seq,pub,...vv(r,now))
   ]);
   must(result.every(x=>x.meta.changes===1));return {request_id:req,spoken_digest:digest,seq}
  }
@@ -62,7 +64,7 @@ export class DurableReply{
   must(r.worker_key_id===this.worker.keyId&&v.audio_state==='waiting'&&eq(v.spoken_digest,a.spoken_digest));
   const d=await sha(b);must(eq(a.proof,await mac(this.worker.key,audioProofText(this.origin,r,a.spoken_digest,d,a.ts,a.nonce))));
   const iv=crypto.getRandomValues(new Uint8Array(12)),ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:E.encode(ctx(this.origin,r))},await audioKey(this.worker,this.origin,r),b);
-  const x=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='ready',audio_iv=?,audio_cipher=? WHERE request_id=? AND spoken_digest=? AND audio_state='waiting' AND expires>? AND ${lease} AND ${readyVoice}`).bind(hx(iv),hx(ct),r.request_id,a.spoken_digest,now,...args(r),...vv(r,now)).run();must(x.meta.changes===1);return true
+  const x=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='ready',audio_iv=?,audio_cipher=? WHERE request_id=? AND spoken_digest=? AND audio_state='waiting' AND expires>? AND expires>${dbNow} AND ${lease} AND ${readyVoice}`).bind(hx(iv),hx(ct),r.request_id,a.spoken_digest,now,...args(r),...vv(r,now)).run();must(x.meta.changes===1);return true
  }
  async maybeComplete(r){
   await this.db.prepare("UPDATE durable_voice SET state='complete' WHERE request_id=? AND state='claimed' AND EXISTS(SELECT 1 FROM durable_voice_reply WHERE request_id=? AND device_delivered=1 AND audio_state='consumed')").bind(r.request_id,r.request_id).run()
@@ -71,7 +73,7 @@ export class DurableReply{
  async playback(owner,request,now=Date.now()){
   const r=await this.req(request,now),v=await this.reply(r,now);
   must(r.owner===owner&&v.audio_state==='ready'&&hex(v.audio_iv,24)&&typeof v.audio_cipher==='string'&&v.audio_cipher.length<=2*(320044+16)&&hex(v.audio_cipher,v.audio_cipher.length));
-  const claim=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='consumed',audio_iv='',audio_cipher='' WHERE request_id=? AND owner=? AND audio_state='ready' AND expires>? AND ${lease} AND ${readyVoice}`).bind(request,owner,now,...args(r),...vv(r,now)).run();must(claim.meta.changes===1);
+  const claim=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='consumed',audio_iv='',audio_cipher='' WHERE request_id=? AND owner=? AND audio_state='ready' AND expires>? AND expires>${dbNow} AND ${lease} AND ${readyVoice}`).bind(request,owner,now,...args(r),...vv(r,now)).run();must(claim.meta.changes===1);
   const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.audio_iv),additionalData:E.encode(ctx(this.origin,r))},await audioKey(this.worker,this.origin,r),bytes(v.audio_cipher)));
   if(!wav(plain)){plain.fill(0);throw Error('denied')}
   await this.maybeComplete(r);return plain
@@ -88,7 +90,7 @@ export class DurableReply{
   const l=await this.link(r),k=await openKeys(l,this.wrap);
   must(a.box===r.box&&eq(a.proof,await mac(k.reader,deviceReplyText(this.origin,r,a.ts,a.nonce))));
   const receipt=rnd(),batch=await this.nonceBatch(r,a,now,receipt);
-  const result=await this.db.batch([...batch,this.db.prepare(`SELECT wire FROM durable_voice_reply WHERE request_id=? AND owner=? AND box=? AND revision=? AND expires>? AND device_delivered=0 AND audio_state!='revoked' AND ${lease} AND ${readyVoice} AND EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)`).bind(r.request_id,r.owner,r.box,r.revision,now,...args(r),...vv(r,now),r.box,a.nonce,receipt),
+  const result=await this.db.batch([...batch,this.db.prepare(`SELECT wire FROM durable_voice_reply WHERE request_id=? AND owner=? AND box=? AND revision=? AND expires>? AND expires>${dbNow} AND device_delivered=0 AND audio_state!='revoked' AND ${lease} AND ${readyVoice} AND EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)`).bind(r.request_id,r.owner,r.box,r.revision,now,...args(r),...vv(r,now),r.box,a.nonce,receipt),
    this.db.prepare(`SELECT CASE WHEN v.state='claimed' THEN 'processing' WHEN e.state='failed' THEN 'failed' ELSE 'queued' END AS stage
     FROM durable_voice v JOIN durable_event_outbox e ON e.request_id=v.request_id AND e.box=v.box AND e.owner=v.owner AND e.revision=v.revision
     JOIN durable_event_subscription s ON s.box=v.box AND s.owner=v.owner AND s.revision=v.revision AND s.state='armed' AND s.expires>?
@@ -114,7 +116,7 @@ export class DurableReply{
   const l=await this.link(r),k=await openKeys(l,this.wrap);must(a.box===r.box&&eq(a.proof,await mac(k.reader,deviceAckText(this.origin,r,a.seq,a.ts,a.nonce))));
   const receipt=rnd(),batch=await this.nonceBatch(r,a,now,receipt),guard="EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)";
   const result=await this.db.batch([...batch,
-   this.db.prepare(`UPDATE durable_voice_reply SET device_delivered=1,wire='' WHERE request_id=? AND seq=? AND owner=? AND box=? AND revision=? AND expires>? AND audio_state!='revoked' AND ${lease} AND ${guard}`).bind(r.request_id,a.seq,r.owner,r.box,r.revision,now,...args(r),r.box,a.nonce,receipt)
+   this.db.prepare(`UPDATE durable_voice_reply SET device_delivered=1,wire='' WHERE request_id=? AND seq=? AND owner=? AND box=? AND revision=? AND expires>? AND expires>${dbNow} AND audio_state!='revoked' AND ${lease} AND ${guard}`).bind(r.request_id,a.seq,r.owner,r.box,r.revision,now,...args(r),r.box,a.nonce,receipt)
   ]);must(result[1].meta.changes===1&&result[2].meta.changes===1);await this.maybeComplete(r);return {acked:true,seq:a.seq};
  }
 }

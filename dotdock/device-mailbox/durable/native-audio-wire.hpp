@@ -19,7 +19,9 @@ inline bool validWav(std::span<const uint8_t> b){
  return std::memcmp(b.data(),"RIFF",4)==0&&getU32(b.data()+4)==b.size()-8&&std::memcmp(b.data()+8,"WAVEfmt ",8)==0&&getU32(b.data()+16)==16&&getU16(b.data()+20)==1&&getU16(b.data()+22)==1&&getU32(b.data()+24)==16000&&getU32(b.data()+28)==32000&&getU16(b.data()+32)==2&&getU16(b.data()+34)==16&&std::memcmp(b.data()+36,"data",4)==0&&getU32(b.data()+40)==b.size()-44;
 }
 struct NativeAudioContext{std::string origin,owner,box,request;uint64_t expires=0;};
-inline bool validAudioContext(const NativeAudioContext& c,uint64_t now){return siteOrigin(c.origin)&&hexid(c.box)&&hexid(c.request)&&c.owner.size()==64&&std::all_of(c.owner.begin(),c.owner.end(),[](char x){return(x>='a'&&x<='f')||(x>='0'&&x<='9');})&&now>=1600000000000ULL&&c.expires>now&&c.expires-now<=120000;}
+inline bool validAudioContext(const NativeAudioContext& c,uint64_t now,bool cancel=false){return siteOrigin(c.origin)&&hexid(c.box)&&hexid(c.request)&&c.owner.size()==64&&std::all_of(c.owner.begin(),c.owner.end(),[](char x){return(x>='a'&&x<='f')||(x>='0'&&x<='9');})&&now>=1600000000000ULL&&((c.expires>now&&c.expires-now<=300000)||(cancel&&c.expires<=now&&now-c.expires<30000));}
+// Reply view/audio can expire sooner than the original voice grant.
+inline bool withinReplyLease(uint64_t now,uint64_t expiry){return now>=1600000000000ULL&&now<expiry;}
 inline std::string audioProofText(std::string_view op,const NativeAudioContext& c,uint64_t ts,std::string_view nonce,std::string_view extra={}){
  return "dotdock/native-audio/"+std::string(op)+"/v1\n"+c.origin+"\n"+c.owner+"\n"+c.box+"\n"+c.request+"\n"+std::to_string(c.expires)+"\n"+std::to_string(ts)+"\n"+std::string(nonce)+(extra.empty()?"":"\n"+std::string(extra));
 }

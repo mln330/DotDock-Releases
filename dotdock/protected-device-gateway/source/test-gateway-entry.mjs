@@ -45,6 +45,22 @@ env.DD_DASHBOARD_CONSENT_DIGEST=rnd(32);
 assert((await tools()).includes('publish_protected_dashboard_status'));
 assert.equal((await mcp('enable_protected_dashboard_feed',{box},'other')).status,403);
 assert.equal((await parse(await mcp('enable_protected_dashboard_feed',{box}))).scope,'dotdock-dashboard-readonly-v1');
+
+// Actual native HTTP endpoint negotiation with flag-off worker: v2 is a
+// distinct signed domain and old route remains unchanged.
+const vpub=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+env.DD_WORKER_ID=rnd(16);env.DD_WORKER_KEY=rnd(32);env.DD_WORKER_RECIPIENT=Buffer.from(await crypto.subtle.exportKey('raw',vpub.publicKey)).toString('hex');env.DD_EVENT_WRAP=rnd(32);
+db.prepare("INSERT INTO durable_event_subscription(box,owner,revision,subscription_id,expires,state,wrapped) VALUES(?,?,?,?,?,'armed','fixture-only')").run(box,owner,active.revision,'fixture',Date.now()+600000);
+function intent(version,route,ts=Date.now()){const nonce=rnd(16),proof=createHmac('sha256',keys.keys.reader).update(['dotdock/durable/voice/intent/'+version,origin,owner,box,ts,nonce].join('\n')).digest('hex');return post('/durable/device/voice/'+route,{box,ts,nonce,proof})}
+async function cancelVoice(x){const ts=Date.now(),nonce=rnd(16),proof=createHmac('sha256',keys.keys.reader).update(['dotdock/native-audio/cancel/v1',origin,owner,box,x.request_id,x.expires,ts,nonce].join('\n')).digest('hex');const p=await post('/durable/device/voice/audio-cancel',{box,request_id:x.request_id,ts,nonce,proof});assert.equal(p.status,200);assert.deepEqual(await p.json(),{cancelled:true})}
+assert.equal((await intent('v1','request-intent-v2')).status,403);
+let long=await intent('v2','request-intent-v2');assert.equal(long.status,202);long=await long.json();
+assert.equal(db.prepare('SELECT expires-issued AS ttl FROM durable_voice WHERE request_id=?').get(long.request_id).ttl,300000);
+assert.equal(db.prepare('SELECT COUNT(*) AS n FROM durable_event_outbox WHERE request_id=?').get(long.request_id).n,0);
+assert.equal((await intent('v2','request-intent-v2')).status,403);await cancelVoice(long);
+let old=await intent('v1','request-intent');assert.equal(old.status,202);old=await old.json();
+assert.equal(db.prepare('SELECT expires-issued AS ttl FROM durable_voice WHERE request_id=?').get(old.request_id).ttl,120000);await cancelVoice(old);
+
 assert((await parse(await mcp('publish_protected_dashboard_status',{box,status:extra}))).published);
 const dw=await post('/durable/device/dashboard/read',readDashboard());assert.equal(dw.status,200);assert(!(await dw.text()).includes('Synthetic'));
 assert.equal((await post('/durable/device/dashboard/read',read())).status,403);

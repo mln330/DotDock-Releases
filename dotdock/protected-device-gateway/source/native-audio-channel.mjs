@@ -16,11 +16,11 @@ export class NativeAudioChannel {
  }
  async proof(op,a,now,extra=[]){
   must(hex(a.box,32)&&hex(a.request_id,32)&&hex(a.nonce,32)&&Number.isSafeInteger(a.ts)&&Math.abs(a.ts-now)<=30000);
-  const r=await this.voice.row(a.request_id,now);must(r.box===a.box);
+  const r=op==='cancel'?await this.db.prepare("SELECT * FROM durable_voice WHERE request_id=? AND expires>?").bind(a.request_id,now-30000).first():await this.voice.row(a.request_id,now);must(r&&r.box===a.box);
   const l=await this.db.prepare('SELECT * FROM durable_link WHERE box=? AND owner=? AND revision=? AND phase=\'active\'').bind(r.box,r.owner,r.revision).first();must(l);
   const k=await openKeys(l,this.wrap);
   must(eq(a.proof,await mac(k.reader,nativeAudioProofText(op,this.origin,r,a,extra))));
-  must(await this.authorizeNativeAudio({owner:r.owner,box:r.box,revision:r.revision,request_id:r.request_id})===true&&await this.events.isArmed(r.box));
+  must(await this.authorizeNativeAudio({owner:r.owner,box:r.box,revision:r.revision,request_id:r.request_id})===true&&(op==='cancel'||await this.events.isArmed(r.box)));
   const receipt=rnd(),out=await this.db.batch([
    this.db.prepare('DELETE FROM durable_nonce WHERE box=? AND until_ms<=?').bind(r.box,now),
    this.db.prepare(`INSERT OR IGNORE INTO durable_nonce(box,nonce,until_ms,receipt_id) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM durable_nonce WHERE box=?)<128 AND ${lease}`).bind(r.box,a.nonce,Math.max(now,a.ts)+60000,receipt,r.box,r.box,r.owner,r.revision)

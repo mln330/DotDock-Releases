@@ -55,7 +55,7 @@ public:
     // Only the physical protected worker can install this callback.
     void set_durable_site_selector(std::function<bool(std::string)> request);
     void set_durable_site_save_result(bool ok);
-    enum class DurableVoiceUi { Idle, Connecting, WaitingPhone, Unavailable, TimedOut, WaitingNative };
+    enum class DurableVoiceUi { Idle, Connecting, WaitingPhone, Unavailable, TimedOut, WaitingNative, Cancelling, RelayFailed };
     using NativeAudioGesture=NativeTalkControl::Gesture;
     void set_native_audio_gesture(std::function<bool(NativeAudioGesture)> fn);
     void cancel_native_audio_recording();
@@ -191,7 +191,8 @@ private:
     bool durable_pairing_=false,durable_device_link_=false,has_linked_public_view_=false;
     DurableVoiceUi durable_voice_ui_=DurableVoiceUi::Idle;
     NativeVoiceProgress native_voice_progress_=NativeVoiceProgress::Unknown;
-    uint64_t durable_voice_until_=0;
+    uint64_t durable_voice_until_=0,native_voice_wait_since_=0;
+    bool native_voice_slow_=false;
     PairUi pairing_state_=PairUi::Idle;
     UnlinkUi unlink_ui_=UnlinkUi::None;
     std::function<bool(std::string)> site_selector_;

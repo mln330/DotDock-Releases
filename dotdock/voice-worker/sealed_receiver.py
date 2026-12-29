@@ -23,7 +23,7 @@ class Binding:
     def context(self):return "\n".join(map(str,(self.origin,self.scope,self.owner,self.device,self.grant,self.expires)))
 class OneShot:
     def __init__(self,binding,key,now=millis):
-        if not (binding.origin.startswith("https://") and hexstr(binding.scope,32) and hexstr(binding.owner,64) and hexstr(binding.device,32) and binding.revision>=3 and hexstr(binding.grant,32) and 0<binding.expires-now()<=120000):raise GrantError()
+        if not (binding.origin.startswith("https://") and hexstr(binding.scope,32) and hexstr(binding.owner,64) and hexstr(binding.device,32) and binding.revision>=3 and hexstr(binding.grant,32) and 0<binding.expires-now()<=300000):raise GrantError()
         self._binding=binding;self._key=key;self._now=now;self._lock=threading.Lock();self._used=False
     def public_offer(self):
         b=self._binding

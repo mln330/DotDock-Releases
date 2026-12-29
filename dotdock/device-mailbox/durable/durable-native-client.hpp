@@ -54,7 +54,7 @@ class DurableDeviceClient {
   if(r.status!=200||r.body.empty()||r.body.size()>14000||!decode_)return false;
   Decoded result{};if(!decode_(r.body,tohex(l.box),l.status,now,l.last,voice?std::string_view(request_):std::string_view{},result)||result.expires<=now||result.view.empty()||result.view.size()>6800)return false;
   // Decoder has already validated native schema and exact voice request ID.
-  if(voice&&request_.empty())return false;
+  if(voice&&(request_.empty()||result.expires>requestExpires_))return false;
   if(!voice&&checkIdle&&!checkIdle(result.view)){for(volatile char& c:result.view)c=0;return false;}
   if(!link_.commitSequence(result.seq)){for(volatile char& c:result.view)c=0;return false;}
   lastIssued_=result.issued;lastExpires_=result.expires;view=std::move(result.view);return true;
@@ -143,16 +143,17 @@ class DurableDeviceClient {
  }
  // Invoke only after an intentional physical talk gesture. Not at boot and
  // not on idle polling. The phone subsequently grants and captures raw audio.
- bool requestVoice(uint64_t now,bool prewake=false){
+ bool requestVoice(uint64_t now,bool prewake=false,bool longIntent=false){
+  if(longIntent&&!prewake)return false;
   const auto* l=check(now);if(!l)return false;if(!request_.empty()&&now<requestExpires_)return false;
   request_.clear();requestExpires_=0;awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;Nonce n{};if(!getNonce(n))return false;
   const auto box=tohex(l->box),owner=tohex(l->owner),ns=tohex(n),ts=std::to_string(now);
-  std::string proof;if(!signedProof(*l,(prewake?"dotdock/durable/voice/intent/v1\n":"dotdock/durable/voice/request/v1\n")+origin_+"\n"+owner+"\n"+box+"\n"+ts+"\n"+ns,proof))return false;
+  std::string proof;if(!signedProof(*l,(longIntent?"dotdock/durable/voice/intent/v2\n":prewake?"dotdock/durable/voice/intent/v1\n":"dotdock/durable/voice/request/v1\n")+origin_+"\n"+owner+"\n"+box+"\n"+ts+"\n"+ns,proof))return false;
   const auto body="{\"box\":\""+box+"\",\"ts\":"+ts+",\"nonce\":\""+ns+"\",\"proof\":\""+proof+"\"}";
-  auto r=transport_(origin_,prewake?"/durable/device/voice/request-intent":"/durable/device/voice/request",body,160);if(r.receivedAt&&(r.receivedAt<now||r.receivedAt-now>15000))return false;
+  auto r=transport_(origin_,longIntent?"/durable/device/voice/request-intent-v2":prewake?"/durable/device/voice/request-intent":"/durable/device/voice/request",body,160);if(r.receivedAt&&(r.receivedAt<now||r.receivedAt-now>15000))return false;
   if(r.receivedAt)now=r.receivedAt;
   if(r.status!=202)return false;
-  std::string req;uint64_t expiry=0;if(!parseRequest(r.body,req,expiry)||expiry<=now||expiry-now>150000)return false;
+  std::string req;uint64_t expiry=0;if(!parseRequest(r.body,req,expiry)||expiry<=now||expiry-now>(longIntent?300000:150000))return false;
   request_=std::move(req);requestExpires_=expiry;return true;
  }
  bool fetchVoiceReply(uint64_t now,std::string& view){

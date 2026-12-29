@@ -88,5 +88,22 @@ int main(){
   assert(!c.requestVoice(t,true)&&requests==1);
   c.clearVoiceRequest();assert(c.pendingRequest().empty()&&requests==1);
  }
+ // V2 only: exact signed distinct path; reject over-300s response and
+ // overlapping requests without another wake. No real network.
+ {MemoryStore separate;DurableLink l(separate);std::string rid(32,'c');int requests=0;
+  Nonce n{};n.fill(7);uint64_t span=300001;
+  Transport intent=[&](std::string_view o,std::string_view path,std::string_view body,size_t limit){
+   ++requests;assert(o==origin&&path=="/durable/device/voice/request-intent-v2"&&limit==160);
+   Key proof{};crypto.hmac(link.reader,"dotdock/durable/voice/intent/v2\n"+origin+"\n"+tohex(link.owner)+"\n"+tohex(link.box)+"\n"+std::to_string(t)+"\n"+tohex(n),proof);
+   assert(body.find(tohex(proof))!=std::string::npos);
+   return Reply{202,"{\"state\":\"requested\",\"request_id\":\""+rid+"\",\"expires\":"+std::to_string(t+span)+"}"};
+  };
+  DurableDeviceClient c(l,crypto,intent,decode,origin);assert(l.activate(link,c.siteBinding()));
+  assert(!c.requestVoice(t,true,true)&&requests==1&&c.pendingRequest().empty());
+  span=300000;assert(c.requestVoice(t,true,true)&&requests==2&&c.pendingExpiry()==t+300000);
+  assert(c.voicePending(t+191000)&&!c.voicePending(t+300000));
+  assert(!c.requestVoice(t+191000,true,true)&&requests==2);
+  c.clearVoiceRequest();assert(c.pendingRequest().empty());
+ }
  std::cout<<"PASS portable native transport client: actual HMAC-SHA256 matches independent server wire vectors; exact origin binding, user-triggered voice request, outstanding request isolation, durable sequence across simulated restart, rejection of replay. TLS/decoder/NVS/device hardware are injected test adapters.\n";
 }

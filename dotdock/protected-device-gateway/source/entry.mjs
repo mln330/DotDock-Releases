@@ -98,6 +98,7 @@ export default {async fetch(req,env){
    if(name===binding.name&&boot&&exact(a,[]))return replyReceipt({owner_scope:owner.owner});
    if(name===linkStatus.name&&exact(a,[]))return replyReceipt({phase:mode,hardware_verified:active&&h(env.DD_HARDWARE_ATTESTATION_DIGEST,64)&&h(env.DD_ATTESTED_BOX,32),native_voice_configured:!!events,speech_provider:siteSpeech?'openai':oldWorker&&events?'worker':'disabled',work_scope_configured:!!projects&&h(env.DD_WORK_CONSENT_DIGEST,64),dashboard_scope_configured:dashboardConfigured});
    must(active);
+   if(voice)await voice.expireDue();
    if(name===list.name&&exact(a,[])){const x=await env.DB.prepare("SELECT box,activated_ms FROM durable_link WHERE owner=? AND phase='active' ORDER BY activated_ms DESC LIMIT 8").bind(owner.owner).all();return replyReceipt({devices:x.results??[]})}
    if(name===grant.name&&exact(a,['box']))return replyReceipt(await channel.grant(owner,a.box));
    if(name===revoke.name&&exact(a,['box']))return replyReceipt(await channel.revoke(owner,a.box));
@@ -124,9 +125,9 @@ export default {async fetch(req,env){
    return deny()
   }
   must(req.method==='POST');
-  if(p==='/durable/device/read')return workHandler.device(req);
+  if(p==='/durable/device/read'){const response=await workHandler.device(req);if(voice&&response.status===200)await voice.expireDue();return response;}
   if(p==='/durable/device/dashboard/read'){
-   must(dashboardConfigured);const wire=await dashboard.read(await body(req,512),now);
+   must(dashboardConfigured);const wire=await dashboard.read(await body(req,512),now);if(voice)await voice.expireDue();
    return wire?new Response(wire,{headers:{...security,'Content-Type':'application/json'}}):json({state:'empty'},404)
   }
   if(p.startsWith('/durable/device/voice/audio-')){
@@ -154,17 +155,17 @@ export default {async fetch(req,env){
   if(p==='/durable/device/pair/confirm'){must(exact(a,['pair_id','proof']));return json(await store.deviceAccept(a.pair_id,a.proof,now))}
   if(p==='/durable/device/pair/state')return json(await activation(env.DB,store,a,now));
   must(worker&&events);
-  if(p==='/durable/device/voice/request-intent'){
+  if(p==='/durable/device/voice/request-intent'||p==='/durable/device/voice/request-intent-v2'){
    const early=!!oldWorker&&env.DD_PREWAKE_ENABLED==='1';const row=await store.row(a.box);must(attested(env,row)&&await events.isArmed(a.box));
-   const x=await voice.request(a,now,false,early,true);
+   const x=await voice.request(a,now,false,early,true,p.endsWith('-v2'));
    try{if(early)await events.dispatch(x.request_id)}catch{await voice.cancel(row.owner,x.request_id);return deny()}
    return json(x,202);
   }
   if(p==='/durable/device/voice/request'){const row=await store.row(a.box);must(attested(env,row)&&await events.isArmed(a.box));return json(await voice.request(a,now),202)}
-  if(p==='/durable/device/voice/reply'){const row=await store.row(a.box);must(attested(env,row));const poll=await reply.devicePoll(a,now);return new Response(poll.body,{status:poll.status,headers:{...security,'Content-Type':'application/json'}})}
+  if(p==='/durable/device/voice/reply'){const row=await store.row(a.box);must(attested(env,row));const poll=await reply.devicePoll(a,now);await voice.expireDue();return new Response(poll.body,{status:poll.status,headers:{...security,'Content-Type':'application/json'}})}
   if(p==='/durable/device/voice/ack'){const row=await store.row(a.box);must(attested(env,row));return json(await reply.deviceAck(a,now))}
   if(p==='/durable/worker/wait'){
-   must(oldWorker&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));const r=await voice.row(a.request_id,now);must(attested(env,r));
+   must(oldWorker&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));const r=typeof a.request_id==='string'&&h(a.request_id,32)?await env.DB.prepare('SELECT * FROM durable_voice WHERE request_id=?').bind(a.request_id).first():null;must(r&&attested(env,r));
    return json(await voice.workerWait(a,events,req.signal,now));
   }
   if(p==='/durable/worker/context'||p==='/durable/worker/claim'){
