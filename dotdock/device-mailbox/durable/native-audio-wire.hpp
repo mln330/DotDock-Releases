@@ -25,5 +25,15 @@ inline bool withinReplyLease(uint64_t now,uint64_t expiry){return now>=160000000
 inline std::string audioProofText(std::string_view op,const NativeAudioContext& c,uint64_t ts,std::string_view nonce,std::string_view extra={}){
  return "dotdock/native-audio/"+std::string(op)+"/v1\n"+c.origin+"\n"+c.owner+"\n"+c.box+"\n"+c.request+"\n"+std::to_string(c.expires)+"\n"+std::to_string(ts)+"\n"+std::string(nonce)+(extra.empty()?"":"\n"+std::string(extra));
 }
+enum class PlaybackStage { Invalid, Waiting, Unavailable };
+inline PlaybackStage parsePlaybackStage(std::string_view body,std::string_view& proof){
+ proof={};constexpr std::string_view prefix="{\"audio\":\"",mid="\",\"proof\":\"",tail="\"}";
+ if(body.size()>120||!body.starts_with(prefix)||!body.ends_with(tail))return PlaybackStage::Invalid;
+ body.remove_prefix(prefix.size());body.remove_suffix(tail.size());const auto cut=body.find(mid);
+ if(cut==body.npos)return PlaybackStage::Invalid;
+ const auto stage=body.substr(0,cut);proof=body.substr(cut+mid.size());
+ if(proof.size()!=64||!std::all_of(proof.begin(),proof.end(),[](char c){return(c>='0'&&c<='9')||(c>='a'&&c<='f');})){proof={};return PlaybackStage::Invalid;}
+ return stage=="waiting"?PlaybackStage::Waiting:stage=="unavailable"?PlaybackStage::Unavailable:PlaybackStage::Invalid;
+}
 inline std::string playbackAad(const NativeAudioContext& c,std::string_view nonce,size_t len){return "dotdock/native-audio/playback/v1\n"+c.origin+"\n"+c.owner+"\n"+c.box+"\n"+c.request+"\n"+std::to_string(c.expires)+"\n"+std::string(nonce)+"\n"+std::to_string(len);}
 }

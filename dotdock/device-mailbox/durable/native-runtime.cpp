@@ -37,7 +37,7 @@ NativeRuntime::NativeRuntime(ProtectedStore& protectedStorage,std::string_view o
 bool NativeRuntime::restore(){restored_=enrollment_.restore();return restored_&&link_.active();}
  bool NativeRuntime::beginUnlink(){
   // Hide/stop normal runtime even if sealing the pending flag fails.
-  waitingVoice_=renderConfirmed_=earlyNativeIntent_=false;nativeVoiceStartUs_=0;https_->reset();workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;client_.resetSession();
+  waitingVoice_=renderConfirmed_=earlyNativeIntent_=viewAcked_=false;nativeVoiceStartUs_=0;https_->reset();workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;client_.resetSession();
   unlinkWriteFailed_=!link_.markUnlinkPending();unlinkNext_=0;
   return !unlinkWriteFailed_;
  }
@@ -50,7 +50,7 @@ EnrollmentStep NativeRuntime::enrollmentStep()const{return enrollment_.step();}
 bool NativeRuntime::isLinked()const{return link_.active()&&!unlinkWriteFailed();}
 std::string NativeRuntime::linkedBox()const{const auto* l=link_.linked();return l?tohex(l->box):std::string{};}
 std::string NativeRuntime::appScope()const{const auto* l=link_.linked();return l&&isLinked()?tohex(l->owner)+tohex(l->site)+tohex(l->box):std::string{};}
-bool NativeRuntime::pushToTalk(){const auto now=time_?time_():0;if(!now||!isLinked()||!client_.requestVoice(now))return false;waitingVoice_=true;renderConfirmed_=false;next_=now+2000;return true;}
+bool NativeRuntime::pushToTalk(){const auto now=time_?time_():0;if(!now||!isLinked()||!client_.requestVoice(now))return false;waitingVoice_=true;renderConfirmed_=viewAcked_=false;next_=now+2000;return true;}
 bool NativeRuntime::beginNativeIntent(){
 #if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_VOICE_PREWAKE)
  // Caller is the sole durable task and invokes only after real PTT Start.
@@ -66,7 +66,7 @@ bool NativeRuntime::cancelNativeIntent(){
 #if CONFIG_IDF_TARGET_ESP32S3
  // Covers recording intent, uploading, queued/claimed request and playback.
  const auto* l=link_.linked();const auto now=time_?time_():0;
- waitingVoice_=false;renderConfirmed_=false;
+ waitingVoice_=false;renderConfirmed_=viewAcked_=false;
  if(client_.pendingRequest().empty()){earlyNativeIntent_=false;return true;}
  if(!l||!now)return false;
  earlyNativeIntent_=false;
@@ -91,7 +91,7 @@ bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav,const std::function
  if(!nativeAudioEnabled()||!validWav(wav)||(cancelled&&cancelled()))return fail();
 #ifdef DOTDOCK_VOICE_PREWAKE
  if(!earlyNativeIntent_||!client_.voicePending(time_?time_():0))return fail();
- waitingVoice_=true;renderConfirmed_=false;next_=(time_?time_():0)+2000;
+ waitingVoice_=true;renderConfirmed_=viewAcked_=false;next_=(time_?time_():0)+2000;
 #else
  if(!pushToTalk())return fail();
 #endif
@@ -124,16 +124,39 @@ bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav,const std::function
  (void)wav;(void)cancelled;return false;
 #endif
 }
-bool NativeRuntime::fetchNativePlayback(std::vector<uint8_t>& pcm){
+NativeRuntime::NativePlaybackResult NativeRuntime::fetchNativePlayback(std::vector<uint8_t>& pcm){
 #if CONFIG_IDF_TARGET_ESP32S3
- ddmail::wipe(pcm);pcm.clear();if(!nativeAudioEnabled()||!waitingVoice_)return false;const auto* l=link_.linked();if(!l)return false;
- const auto now=time_?time_():0;if(!withinReplyLease(now,client_.viewExpires()))return false;NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
- std::string body,nonce;if(!audioProof(*l,c,"playback",now,{},body,nonce))return false;
- const auto playbackStart=esp_timer_get_time();auto w=https_->postAudio(origin_,"/durable/device/voice/audio-playback",body,{}, {},now>=1600000000000ULL);
- const auto checked=time_?time_():0;const bool ok=w.status==200&&withinReplyLease(checked,client_.viewExpires())&&openNativePlayback(c,l->status,nonce,w.bytes,checked,pcm);ddmail::wipe(w.bytes);if(!ok){ddmail::wipe(pcm);pcm.clear();}if(ok){voiceMetric("playback_http_decrypt",playbackStart,true);voiceMetric("speaker_ready",nativeVoiceStartUs_,true);}return ok;
+ ddmail::wipe(pcm);pcm.clear();if(!nativeAudioEnabled()||!waitingVoice_||!viewAcked_)return NativePlaybackResult::Unavailable;const auto* l=link_.linked();if(!l)return NativePlaybackResult::Unavailable;
+ const auto now=time_?time_():0;if(!withinReplyLease(now,client_.viewExpires()))return NativePlaybackResult::Unavailable;NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
+ std::string body,nonce;if(!audioProof(*l,c,"playback-poll",now,{},body,nonce))return NativePlaybackResult::Unavailable;
+ const auto playbackStart=esp_timer_get_time();auto w=https_->postAudio(origin_,"/durable/device/voice/audio-playback-v2",body,{}, {},now>=1600000000000ULL);
+ const auto checked=time_?time_():0;
+ if(w.status==202&&withinReplyLease(checked,client_.viewExpires())){
+  std::string_view proof;auto stage=parsePlaybackStage(std::string_view(reinterpret_cast<const char*>(w.bytes.data()),w.bytes.size()),proof);
+  Key digest{};const auto text=stage==PlaybackStage::Waiting?"waiting":"unavailable";
+  const auto valid=stage!=PlaybackStage::Invalid&&ddmail::psa_hmac(l->reader,audioProofText("playback-stage",c,now,nonce,text),digest);
+  auto expected=tohex(digest);wipe(digest);unsigned diff=0;
+  if(proof.size()==expected.size())for(size_t i=0;i<proof.size();++i)diff|=unsigned(proof[i]^expected[i]);else diff=1;
+  ddmail::wipe(w.bytes);
+  return valid&&!diff&&stage==PlaybackStage::Waiting?NativePlaybackResult::Waiting:NativePlaybackResult::Unavailable;
+ }
+ // Only authenticated pending may be polled again. A denied or lost
+ // one-use audio response cannot distinguish consumption: terminal.
+ const bool ok=w.status==200&&withinReplyLease(checked,client_.viewExpires())&&openNativePlayback(c,l->status,nonce,w.bytes,checked,pcm);ddmail::wipe(w.bytes);
+ if(!ok){ddmail::wipe(pcm);pcm.clear();return NativePlaybackResult::Unavailable;}
+ voiceMetric("playback_http_decrypt",playbackStart,true);voiceMetric("speaker_ready",nativeVoiceStartUs_,true);return NativePlaybackResult::Ready;
 #else
- (void)pcm;return false;
+ (void)pcm;return NativePlaybackResult::Unavailable;
 #endif
+}
+void NativeRuntime::finishNativeAudio(){
+ // Caller only invokes following verified view ACK and completed one-use playback.
+ if(!viewAcked_||!waitingVoice_)return;
+ #if CONFIG_IDF_TARGET_ESP32S3
+ voiceMetric("speaker_finished",nativeVoiceStartUs_,true);
+#endif
+ client_.clearVoiceRequest();waitingVoice_=renderConfirmed_=viewAcked_=false;nativeVoiceStartUs_=0;
+ const auto now=time_?time_():0;next_=now?now+10000:0;
 }
 bool NativeRuntime::renderPublicVoice(wisp::shell::DotDockHome& home,std::string_view view){
  if(!isLinked()||!waitingVoice_||!client_.waitingForRenderAck()||view.empty())return false;
@@ -175,7 +198,7 @@ bool NativeRuntime::publishNativeFrame(const FramePacket& p){const auto* l=link_
 #endif
 bool NativeRuntime::renderedVoice(){const auto now=time_?time_():0;if(!now||!client_.waitingForRenderAck()||!client_.voicePending(now)||now>=client_.viewExpires())return false;renderConfirmed_=true;next_=now;
 #if CONFIG_IDF_TARGET_ESP32S3
- if(nativeAudioEnabled())voiceMetric("speaker_finished",nativeVoiceStartUs_,true);
+ if(nativeAudioEnabled())voiceMetric("panel_verified",nativeVoiceStartUs_,true);
 #endif
  return true;}
 bool NativeRuntime::tick(std::string& view){
@@ -216,12 +239,17 @@ bool NativeRuntime::tick(std::string& view){
  if(now<next_)return false;
  if(waitingVoice_){
   next_=now+2000;
-  if(client_.waitingForRenderAck()){
+  if(viewAcked_){
+   if(client_.viewExpires()>now&&client_.voicePending(now))return false;
+   if(nativeAudioEnabled()){(void)cancelNativeIntent();}
+   waitingVoice_=renderConfirmed_=viewAcked_=false;return false;
+  }else if(client_.waitingForRenderAck()){
    if(client_.viewExpires()<=now){if(nativeAudioEnabled())(void)cancelNativeIntent();waitingVoice_=false;renderConfirmed_=false;return false;}
-   if(renderConfirmed_&&client_.ackRenderedVoice(now)){
+   if(renderConfirmed_&&client_.ackRenderedVoice(now,nativeAudioEnabled())){
 #if CONFIG_IDF_TARGET_ESP32S3
     if(nativeAudioEnabled())voiceMetric("ack",nativeVoiceStartUs_,true);
 #endif
+    if(nativeAudioEnabled()){viewAcked_=true;renderConfirmed_=false;return false;}
     nativeVoiceStartUs_=0;waitingVoice_=false;renderConfirmed_=false;next_=now+10000;return false;}
   }else if(client_.fetchVoiceReply(now,view)){
 #if CONFIG_IDF_TARGET_ESP32S3

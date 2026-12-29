@@ -144,7 +144,7 @@ void unlinkUi(wisp::app::App& app,Home::UnlinkUi state){
  app.ui()->run_blocking([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_unlink_state(state);});
 }
 void voice(wisp::app::App& app,Voice state){
- (void)app.ui()->post([&app,state]{if((state==Voice::WaitingNative||state==Voice::Connecting)&&voiceCancelRequested.load())return;if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
+ app.ui()->run_blocking([&app,state]{if((state==Voice::WaitingNative||state==Voice::Connecting)&&voiceCancelRequested.load())return;if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
 }
 void voiceStage(wisp::app::App& app,ddprod::VoicePollStage stage){
  const auto progress=stage==ddprod::VoicePollStage::Queued?Home::NativeVoiceProgress::Queued:
@@ -164,6 +164,29 @@ bool render(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view 
   result=!exactVoice||app.ui()->verify_full_panel_frame();
  });
  return result;
+}
+// Load a verified exact native reply only once. A transient flush failure
+// must not reload the scene, reset a save offer, or falsely ACK a frame.
+using ReplyAudio=Home::NativeReplyAudio;
+void replyAudio(wisp::app::App& app,ReplyAudio state,std::string_view request){
+ app.ui()->run_blocking([&app,state,request]{if(!unlinkRequested.load())if(auto* h=panel(app))if(h->dotdock_panel().voice_view_visible(request))h->dotdock_panel().set_native_reply_audio(state);});
+}
+bool loadNativeVoice(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view view,bool& painted){
+ bool loaded=false;painted=false;
+ if(!securePanelReady()||unlinkRequested.load()||voiceCancelRequested.load())return false;
+ app.ui()->run_blocking([&]{
+  auto* h=panel(app);if(!h||!securePanelReady()||unlinkRequested.load()||voiceCancelRequested.load()||lv_screen_active()!=h->screen())return;
+  if(!runtime.renderPrivate(h->dotdock_panel(),view,true))return;
+  loaded=true;h->dotdock_panel().set_native_reply_audio(ReplyAudio::Waiting);
+  painted=app.ui()->verify_full_panel_frame();
+ });return loaded;
+}
+bool verifyNativeVoice(wisp::app::App& app,ddprod::NativeRuntime& runtime){
+ bool painted=false;
+ app.ui()->run_blocking([&]{
+  auto* h=panel(app);if(!h||!securePanelReady()||unlinkRequested.load()||voiceCancelRequested.load()||lv_screen_active()!=h->screen()||!h->dotdock_panel().voice_view_visible(runtime.voiceRequestId()))return;
+  painted=app.ui()->verify_full_panel_frame();
+ });return painted;
 }
 // Only the runtime worker owns the scope and command queue. The storage worker
 // performs the bounded sealed-record I/O; UI never handles an owner identifier.
@@ -276,11 +299,11 @@ void run(void* raw){
  // confirmed Site. The independently owner-scoped backend still has to attest
  // hardware, grant each data scope, and arm voice; selection grants nothing.
  ddprod::NativeRuntime runtime(linkStore,selectedOrigin,[&app]{return trustedNow(app);},approvedOrigin,dashboardEnabled);
- linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false;uint64_t nextPlayback=0;
+ linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false,loaded=false;uint64_t nextPlayback=0,nextFrame=0,answerDeadline=0;
 #ifdef DOTDOCK_VOICE_PREWAKE
  bool intentAttempted=false;
 #endif
- std::string pending;
+ std::string pending,loadedRequest;
  if(runtime.nativeAudioEnabled()){
   captureResults=xQueueCreate(1,sizeof(CapturePacket*));
   if(captureResults&&xTaskCreate(captureWorker,"dd_capture",6144,&app,5,&captureTask)!=pdPASS){vQueueDelete(captureResults);captureResults=nullptr;captureTask=nullptr;}
@@ -328,7 +351,7 @@ void run(void* raw){
   if(unlinkRequested.exchange(false)){
    ota_interrupt_check();
    nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
-   for(volatile char& ch:pending){ch=0;}pending.clear();rendered=painted=false;nextPlayback=0;
+   for(volatile char& ch:pending){ch=0;}pending.clear();rendered=painted=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
    unlinking=true;
    apps.clear(trustedNow(app));
    unlinkUi(app,runtime.beginUnlink()?Home::UnlinkUi::Pending:Home::UnlinkUi::Failed);
@@ -399,7 +422,7 @@ void run(void* raw){
    CapturePacket* p=nullptr;
    if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){
     nativeReady.store(false);captureInFlight.store(false);
-    auto data=std::move(p->data);delete p;painted=false;rendered=false;pending.clear();nextPlayback=0;
+    auto data=std::move(p->data);delete p;painted=rendered=loaded=false;pending.clear();nextPlayback=nextFrame=answerDeadline=0;
     if(data.ok()&&!unlinkRequested.load()&&!captureCancelled.load()){const bool sent=runtime.submitNativeAudio(data.span(),[]{return voiceCancelRequested.load()||unlinkRequested.load();});ddmail::wipe(data.span());if(!voiceCancelRequested.load())voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
     else {if(data.ok())ddmail::wipe(data.span());if(!voiceCancelRequested.load()){runtime.cancelNativeIntent();voice(app,Voice::Unavailable);}}
 #ifdef DOTDOCK_VOICE_PREWAKE
@@ -412,8 +435,11 @@ void run(void* raw){
    if(intentAttempted){if(!voiceCancelRequested.load())runtime.cancelNativeIntent();intentAttempted=false;}
 #endif
    if(voiceCancelRequested.exchange(false)){
-    const bool cancelled=runtime.cancelNativeIntent();for(volatile char& ch:pending)ch=0;pending.clear();painted=rendered=false;nextPlayback=0;
-    voice(app,cancelled?Voice::Idle:Voice::Unavailable);continue;
+    const bool hadView=loaded;
+    const bool cancelled=runtime.cancelNativeIntent();for(volatile char& ch:pending)ch=0;pending.clear();painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
+    if(hadView){replyAudio(app,ReplyAudio::Skipped,loadedRequest);}
+    loadedRequest.clear();
+    voice(app,(hadView||cancelled)?Voice::Idle:Voice::Unavailable);continue;
    }
    nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&runtime.nativeVoiceAvailable()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));
   }
@@ -429,24 +455,62 @@ void run(void* raw){
    else if(step==ddprod::EnrollmentStep::Failed)update(app,generation,Ui::Failed);
    seen=step;
   }
-  if(!before&&runtime.waitingVoice()){rendered=false;painted=false;voice(app,runtime.nativeAudioEnabled()?Voice::WaitingNative:Voice::WaitingPhone);}
-  if(before&&!runtime.waitingVoice()){painted=false;voice(app,rendered?Voice::Idle:runtime.takeVoiceFailed()?Voice::RelayFailed:Voice::TimedOut);for(volatile char& ch:pending)ch=0;pending.clear();}
+  if(!before&&runtime.waitingVoice()){loadedRequest.clear();rendered=painted=loaded=false;nextPlayback=nextFrame=answerDeadline=0;voice(app,runtime.nativeAudioEnabled()?Voice::WaitingNative:Voice::WaitingPhone);}
+  if(before&&!runtime.waitingVoice()){
+   if(runtime.nativeAudioEnabled()&&loaded){replyAudio(app,ReplyAudio::Unavailable,loadedRequest);voice(app,Voice::Idle);}
+   else voice(app,rendered?Voice::Idle:runtime.takeVoiceFailed()?Voice::RelayFailed:Voice::TimedOut);
+   painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;for(volatile char& ch:pending)ch=0;pending.clear();
+  }
   if(unlinkRequested.load()||voiceCancelRequested.load()){for(volatile char& ch:view)ch=0;view.clear();continue;}
   if(got){
    if(runtime.waitingVoice()){
     pending=std::move(view);
-    if(render(app,runtime,pending,true)){
-      if(runtime.nativeAudioEnabled())painted=true;
-      else rendered=runtime.renderedVoice();
-      if(painted||rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
+    if(runtime.nativeAudioEnabled()){
+     const auto now=trustedNow(app);
+     answerDeadline=std::min(runtime.voiceReplyExpiry(),now?now+30000:runtime.voiceReplyExpiry());
+    }else if(render(app,runtime,pending,true)){
+     rendered=runtime.renderedVoice();if(rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
     }
    }else{(void)render(app,runtime,view,false);for(volatile char& ch:view)ch=0;}
   }
-  if(runtime.nativeAudioEnabled()&&runtime.waitingVoice()&&!rendered){
-   if(!painted&&!pending.empty()&&render(app,runtime,pending,true)){painted=true;for(volatile char& ch:pending)ch=0;pending.clear();}
+  if(runtime.nativeAudioEnabled()&&runtime.waitingVoice()&&answerDeadline){
    const auto now=trustedNow(app);
-   if(painted&&now>=nextPlayback){nextPlayback=now+2000;std::vector<uint8_t> raw;
-    if(runtime.fetchNativePlayback(raw)){if(!unlinkRequested.load()&&!voiceCancelRequested.load()&&play(app,raw,runtime.voiceReplyExpiry()))rendered=runtime.renderedVoice();else ddmail::wipe(raw);}
+   if(now&&now>=answerDeadline){
+    const bool hadView=loaded;(void)runtime.cancelNativeIntent();for(volatile char& ch:pending)ch=0;pending.clear();
+    if(hadView){replyAudio(app,ReplyAudio::Unavailable,loadedRequest);voice(app,Voice::Idle);}else voice(app,Voice::TimedOut);
+    painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;continue;
+   }
+   if(now&&now>=nextFrame&&!painted){
+    nextFrame=now+500;
+    if(!loaded&&!pending.empty()){
+     loaded=loadNativeVoice(app,runtime,pending,painted);
+     if(loaded){loadedRequest=runtime.voiceRequestId();for(volatile char& ch:pending)ch=0;pending.clear();}
+    }else if(loaded)painted=verifyNativeVoice(app,runtime);
+   }
+   if(painted&&!rendered)rendered=runtime.renderedVoice();
+   if(runtime.viewAcked()&&now&&now>=nextPlayback&&!voiceCancelRequested.load()){
+    nextPlayback=now+2000;std::vector<uint8_t> raw;
+    const auto audio=runtime.fetchNativePlayback(raw);
+    if(audio==ddprod::NativeRuntime::NativePlaybackResult::Ready){
+     if(!unlinkRequested.load()&&!voiceCancelRequested.load()&&trustedNow(app)<answerDeadline&&trustedNow(app)!=0){
+      replyAudio(app,ReplyAudio::Playing,loadedRequest);
+      const bool played=play(app,raw,runtime.voiceReplyExpiry());
+      if(!voiceCancelRequested.load()){
+       if(played){runtime.finishNativeAudio();replyAudio(app,ReplyAudio::Complete,loadedRequest);}
+       else{(void)runtime.cancelNativeIntent();replyAudio(app,ReplyAudio::Unavailable,loadedRequest);}
+       voice(app,Voice::Idle);painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
+      }
+     }else{
+      ddmail::wipe(raw);
+      if(!unlinkRequested.load()&&!voiceCancelRequested.load()){
+       (void)runtime.cancelNativeIntent();replyAudio(app,ReplyAudio::Unavailable,loadedRequest);voice(app,Voice::Idle);
+       painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
+      }
+     }
+    }else if(audio==ddprod::NativeRuntime::NativePlaybackResult::Unavailable&&!voiceCancelRequested.load()){
+     (void)runtime.cancelNativeIntent();replyAudio(app,ReplyAudio::Unavailable,loadedRequest);voice(app,Voice::Idle);
+     painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
+    }
    }
   }
   vTaskDelay(pdMS_TO_TICKS(runtime.nativeAudioEnabled()?25:150));

@@ -239,6 +239,7 @@ uint64_t DotDockHome::app_now() const {
     return apps_clock_?apps_clock_+os::now_ms()-apps_clock_mono_:0;
 }
 void DotDockHome::clear_app_reply(){
+    native_reply_audio_=NativeReplyAudio::None;
     for(volatile char& c:pending_app_.spec)c=0;
     pending_app_={};app_offer_until_=0;opened_app_=-1;
 }
@@ -262,7 +263,7 @@ Result<void> DotDockHome::show_public_view(std::string_view spec,uint64_t issued
         return show_view(spec);
     auto result=show_view(spec);
     if(result&&apps_linked_&&apps_request_){
-        pending_app_={generated_.title(),std::string(spec),issued};app_offer_until_=os::now_ms()+ttl_ms;
+        pending_app_={generated_.title(),std::string(spec),issued};if(!apps_busy_)apps_note_.clear();app_offer_until_=os::now_ms()+ttl_ms;
         shown_key_.clear();if(root_)refresh();
     }
     return result;
@@ -422,6 +423,13 @@ void DotDockHome::set_native_voice_progress(NativeVoiceProgress stage){
     if(durable_voice_ui_!=DurableVoiceUi::WaitingNative||unlink_ui_!=UnlinkUi::None||native_voice_progress_==stage)return;
     native_voice_progress_=stage;
     shown_key_.clear();if(root_&&page_==Page::Home)refresh();
+}
+void DotDockHome::set_native_reply_audio(NativeReplyAudio state){
+    if(unlink_ui_!=UnlinkUi::None||native_reply_audio_==state)return;
+    native_reply_audio_=state;shown_key_.clear();if(root_&&page_==Page::Generated)refresh();
+}
+bool DotDockHome::voice_view_visible(std::string_view request)const{
+    return unlink_ui_==UnlinkUi::None&&durable_device_link_&&page_==Page::Generated&&opened_app_<0&&!request.empty()&&generated_.view_id()=="voice-"+std::string(request);
 }
 void DotDockHome::set_durable_device_link(bool active){
     if(active&&unlink_ui_!=UnlinkUi::None)return;
@@ -604,7 +612,7 @@ void DotDockHome::action(unsigned id) {
     if(id==896&&native_audio_gesture_&&(native_talk_.recording()||durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingNative)){
         if(native_talk_.recording())native_talk_.cancel(native_audio_gesture_);else native_audio_gesture_(NativeAudioGesture::Cancel);
         durable_voice_ui_=DurableVoiceUi::Cancelling;durable_voice_until_=0;native_voice_wait_since_=0;
-        if(page_==Page::Generated&&opened_app_<0){clear_app_reply();generated_.detach();generated_=dotdock::SceneView{};page_=Page::Home;}
+        if(page_==Page::Generated&&opened_app_<0)native_reply_audio_=NativeReplyAudio::Skipped;
         shown_key_.clear();refresh();return;
     }
     if(native_talk_.recording()&&id!=310)cancel_native_audio_recording();
@@ -670,6 +678,7 @@ void DotDockHome::action(unsigned id) {
         int slot=-1;for(unsigned i=0;i<saved_apps_.size();++i)if(saved_apps_[i].title==pending_app_.title){slot=i;break;}
         if(slot<0)for(unsigned i=0;i<saved_apps_.size();++i)if(saved_apps_[i].title.empty()){slot=i;break;}
         if(slot<0)apps_note_="Apps full. Remove one first.";
+        else if(saved_apps_[slot].spec==pending_app_.spec&&saved_apps_[slot].issued==pending_app_.issued)apps_note_="Already saved.";
         else app_change(AppsAction::Save,static_cast<unsigned>(slot),pending_app_);
         shown_key_.clear();refresh();return;
     }
@@ -718,7 +727,7 @@ void DotDockHome::action(unsigned id) {
         if(durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingPhone||(durable_voice_ui_==DurableVoiceUi::WaitingNative||durable_voice_ui_==DurableVoiceUi::Cancelling))return;
         if(native_audio_gesture_){
             const bool started=native_talk_.start(os::now_ms(),native_audio_gesture_);
-            durable_voice_ui_=started?DurableVoiceUi::Idle:DurableVoiceUi::Unavailable;
+            native_reply_audio_=NativeReplyAudio::None;durable_voice_ui_=started?DurableVoiceUi::Idle:DurableVoiceUi::Unavailable;
             durable_voice_until_=0;shown_key_.clear();refresh();return;
         }
         set_durable_voice_state(DurableVoiceUi::Connecting);pairing_action_(PairAction::Sample,pairing_generation_);return;
@@ -884,7 +893,7 @@ void DotDockHome::refresh() {
                             ":" + std::to_string(bool(listening_until_)) + ":" +
                             std::to_string(profile_) + ":" + std::to_string(grams_) + ":" + note_ +
                             ":" + std::string("timer") + ":"+std::to_string(int(ptt_))+":"+ptt_transcript_+":"+std::to_string(ptt_error_) +
-                            ":native:"+std::to_string(native_talk_.recording())+":"+std::to_string(int(durable_voice_ui_))+":"+std::to_string(native_voice_slow_) +
+                            ":native:"+std::to_string(native_talk_.recording())+":"+std::to_string(int(durable_voice_ui_))+":"+std::to_string(native_voice_slow_)+":"+std::to_string(int(native_reply_audio_)) +
                             (page_==Page::NextDot?":"+std::to_string(app_now()/60000):"")+
                             ((page_ == Page::Home && session_.state() == dotdock::State::Idle && !listening_until_)||page_==Page::Allowance ? ":"+usage_.render_key(ms) : "")+
                             (page_==Page::Allowance?":"+std::to_string(usage_.observed_age_seconds(ms)/60)+":"+std::to_string(usage_.remaining_reset_seconds(ms)/60):"");
@@ -1728,6 +1737,8 @@ void DotDockHome::render() {
     timer_value_=timer_button_label_=nullptr;
     software_update_progress_=nullptr;
     halo_ = eye_left_ = eye_right_ = nullptr;avatar_eye_height_=halo_opa_=-1;
+    const int generated_scroll=generated_body_&&page_==Page::Generated&&!generated_rendered_id_.empty()&&generated_.view_id()==generated_rendered_id_?lv_obj_get_scroll_y(generated_body_):0;
+    generated_body_=nullptr;
     generated_.detach();
     report_restore_y_=0;
     if(report_body_&&page_==Page::ReportDetail&&reports_visible()&&report_index_<daily_reports_.size()
@@ -2012,23 +2023,45 @@ void DotDockHome::render() {
         label(content_,20,12,w-40,view_title.empty()?"View unavailable":view_title,28);
         const bool snapshot=opened_app_>=0;
         const bool offer=app_offer_until_&&!pending_app_.spec.empty();
-        const bool cancelVoice=!snapshot&&native_audio_gesture_&&durable_voice_ui_==DurableVoiceUi::WaitingNative;
+        const bool audioPending=!snapshot&&native_audio_gesture_&&durable_voice_ui_==DurableVoiceUi::WaitingNative&&
+            (native_reply_audio_==NativeReplyAudio::Waiting||native_reply_audio_==NativeReplyAudio::Playing);
+        bool saved=false;if(offer)for(const auto& a:saved_apps_)if(a.spec==pending_app_.spec&&a.issued==pending_app_.issued){saved=true;break;}
+        const bool audioNote=!snapshot&&native_reply_audio_!=NativeReplyAudio::None;
         if(snapshot){
             const auto& saved=saved_apps_[opened_app_];
             const auto stamp=dotdock::utc_string(saved.issued/1000);
             label(content_,20,49,w-40,"Snapshot · "+stamp.substr(0,16)+"Z",16,muted);
         }
         const auto y=snapshot?80:55;
-        auto* area=box(content_,16,y,w-32,(snapshot||offer||cancelVoice)?(258-y):263,bg,0);
+        const bool footer=snapshot||offer||audioPending||audioNote;
+        auto* area=box(content_,16,y,w-32,footer?(258-y):263,bg,0);
+        generated_body_=area;generated_rendered_id_=generated_.view_id();
         lv_obj_add_flag(area,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(area,LV_DIR_VER);
         if(snapshot&&generated_.title().empty())label(area,4,16,w-40,"Snapshot expired or clock unavailable. Ask Dot again for a fresh view.",16,muted);
         else generated_.render(area);
         lv_obj_set_scrollbar_mode(area,LV_SCROLLBAR_MODE_AUTO);lv_obj_update_layout(area);
-        if(cancelVoice){button(content_,16,276,w-32,46,"Cancel voice",896,this,clicked,surface);label(content_,20,327,w-40,"Answer audio pending",14,muted,true);}
-        else if(snapshot||offer){
-            auto* b=button(content_,16,276,w-32,46,snapshot?"Remove from Apps":"Save to Apps",snapshot?894:893,this,clicked,snapshot?surface:teal);
-            if(apps_busy_)lv_obj_add_state(b,LV_STATE_DISABLED);
-            label(content_,20,327,w-40,apps_note_.empty()?(snapshot?"Saved only · ask again to refresh":"Save this public snapshot locally"):apps_note_,14,muted,true);
+        if(generated_scroll>0)lv_obj_scroll_to_y(area,generated_scroll,LV_ANIM_OFF);
+        if(snapshot||offer){
+            const int sw=audioPending?((w-40)*3/5):w-32;
+            auto* b=button(content_,16,276,sw,46,snapshot?"Remove from Apps":saved?"Saved to Apps":"Save to Apps",snapshot?894:893,this,clicked,snapshot||saved?surface:teal);
+            if(apps_busy_||saved)lv_obj_add_state(b,LV_STATE_DISABLED);
+            if(audioPending)button(content_,24+sw,276,w-40-sw,46,native_reply_audio_==NativeReplyAudio::Playing?"Stop audio":"Skip audio",896,this,clicked,surface);
+        }else if(audioPending)button(content_,16,276,w-32,46,native_reply_audio_==NativeReplyAudio::Playing?"Stop audio":"Skip audio",896,this,clicked,surface);
+        // Persistent result status and audio independently: never label a
+        // completed/denied transfer as still pending.
+        if(footer){
+            std::string note;
+            if(snapshot)note=apps_note_.empty()?"Saved only · ask again to refresh":apps_note_;
+            else if(!apps_note_.empty())note=apps_note_;
+            else if(saved)note="Saved to Apps";
+            else if(offer)note="Public snapshot · save locally";
+            else if(audioNote)note="Answer loaded";
+            if(!snapshot){
+                const char* audio=native_reply_audio_==NativeReplyAudio::Waiting?"Audio pending":native_reply_audio_==NativeReplyAudio::Playing?"Playing audio":native_reply_audio_==NativeReplyAudio::Skipped?"Audio skipped":native_reply_audio_==NativeReplyAudio::Unavailable?"Audio unavailable":native_reply_audio_==NativeReplyAudio::Complete?"Audio complete":"";
+                // Two short independent lines, no action obscured.
+                if(*audio){label(content_,20,326,w-40,audio,14,muted,true);if(!note.empty())label(content_,20,343,w-40,note,12,muted,true);}
+                else if(!note.empty())label(content_,20,327,w-40,note,14,muted,true);
+            }else label(content_,20,327,w-40,note,14,muted,true);
         }else if(lv_obj_get_scroll_bottom(area)>0)label(content_,20,323,w-40,"Swipe up for more",16,muted,true);
     } else {
         title("Connection details", "Advanced status");

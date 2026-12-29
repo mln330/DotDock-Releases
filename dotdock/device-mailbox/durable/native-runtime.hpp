@@ -12,7 +12,7 @@ class NativeRuntime {
  NvsStore storage_;DurableLink link_;TrustedTime time_;std::string origin_;
  IdleViewScope idleScope_=IdleViewScope::Disabled;
  std::shared_ptr<EspHttpsSession> https_;Transport transport_;Enrollment enrollment_;DurableDeviceClient client_;
- uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;bool earlyNativeIntent_=false,voiceFailed_=false;
+ uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;bool earlyNativeIntent_=false,voiceFailed_=false,viewAcked_=false;
  public:
  NativeRuntime(nvs_handle_t,bool verifiedProtected,std::string_view origin,TrustedTime);
  NativeRuntime(ProtectedStore& protectedStorage,std::string_view origin,TrustedTime,
@@ -24,7 +24,11 @@ class NativeRuntime {
  bool beginNativeIntent();
  bool cancelNativeIntent();
  bool submitNativeAudio(std::span<uint8_t> wav,const std::function<bool()>& cancelled={});
- bool fetchNativePlayback(std::vector<uint8_t>& pcm);
+ enum class NativePlaybackResult { Waiting, Ready, Unavailable };
+ NativePlaybackResult fetchNativePlayback(std::vector<uint8_t>& pcm);
+ bool viewAcked()const{return viewAcked_;}
+ void finishNativeAudio();
+ std::string_view voiceRequestId()const{return client_.pendingRequest();}
  // Caller renders only into a verified private display sink. Poll returns
  // the authenticated, schema-validated native view, never any raw key.
  bool tick(std::string& view);

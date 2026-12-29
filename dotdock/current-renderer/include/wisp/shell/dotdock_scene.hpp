@@ -23,6 +23,7 @@ public:
     bool toggle(std::string_view target);
     bool checked(std::string_view target) const;
     std::string title() const;
+    std::string view_id() const;
 
 private:
     static void clicked(lv_event_t* e);
@@ -42,6 +43,7 @@ private:
     std::map<std::string,lv_obj_t*> calc_labels_;
     std::map<std::string,CalcButtons> calc_buttons_;
     Value spec_;
+    std::string view_id_;
     std::array<Binding, 32> bindings_{};
     unsigned binding_count_ = 0;
     std::map<std::string, bool> checked_;

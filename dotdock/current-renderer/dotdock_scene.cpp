@@ -552,7 +552,9 @@ Result<Value> validate_scene(std::string_view json) {
     return v;
 }
 std::string SceneView::title() const { return str(spec_, "title"); }
+std::string SceneView::view_id() const { return view_id_; }
 Result<void> SceneView::load(std::string_view json) {
+    view_id_.clear();
     auto v = validate_scene(json);
     if (!v) {
         spec_ = Value{};
@@ -563,6 +565,9 @@ Result<void> SceneView::load(std::string_view json) {
     if (num(v.value(), "version") == 3) {
         if (!calc_.load(v.value())) { spec_ = Value{}; calc_.clear(); detach(); return Result<void>::err(ErrorCode::InvalidArgument,"invalid local app"); }
     } else calc_.clear();
+    // Normalized scenes omit the wire view ID; retain only the validated
+    // original identifier so frame verification/scroll restore bind exactly.
+    const auto original=from_json(json,14);if(original)view_id_=str(original.value(),"view_id");
     spec_ = std::move(v.value());
     checked_.clear();
     labels_.clear();

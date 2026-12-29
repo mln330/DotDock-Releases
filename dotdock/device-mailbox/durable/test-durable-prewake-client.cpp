@@ -105,5 +105,20 @@ int main(){
   assert(!c.requestVoice(t+191000,true,true)&&requests==2);
   c.clearVoiceRequest();assert(c.pendingRequest().empty());
  }
+ // View ACK first retains the exact one-use audio request until native
+ // playback completes/skips; the old default ACK still clears it.
+ {MemoryStore separate;DurableLink l(separate);std::string rid(32,'d');unsigned acks=0;const auto ex=t+300000;
+  Transport tx=[&](std::string_view o,std::string_view path,std::string_view body,size_t){
+   assert(o==origin);
+   if(path=="/durable/device/voice/request-intent-v2")return Reply{202,"{\"state\":\"requested\",\"request_id\":\""+rid+"\",\"expires\":"+std::to_string(ex)+"}"};
+   if(path=="/durable/device/voice/reply")return Reply{200,"wire2"};
+   assert(path=="/durable/device/voice/ack");++acks;assert(body.find(rid)!=std::string::npos);
+   return Reply{200,"{\"acked\":true,\"seq\":2}"};
+  };
+  DurableDeviceClient c(l,crypto,tx,decode,origin);assert(l.activate(link,c.siteBinding()));
+  assert(c.requestVoice(t,true,true));std::string view;assert(c.fetchVoiceReply(t+1,view)&&c.waitingForRenderAck());
+  assert(c.ackRenderedVoice(t+2,true)&&acks==1&&!c.waitingForRenderAck()&&c.pendingRequest()==rid&&c.pendingExpiry()==ex);
+  assert(!c.requestVoice(t+3,true,true)&&c.voicePending(t+3));c.clearVoiceRequest();assert(!c.voicePending(t+4));
+ }
  std::cout<<"PASS portable native transport client: actual HMAC-SHA256 matches independent server wire vectors; exact origin binding, user-triggered voice request, outstanding request isolation, durable sequence across simulated restart, rejection of replay. TLS/decoder/NVS/device hardware are injected test adapters.\n";
 }

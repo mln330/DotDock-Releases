@@ -62,6 +62,9 @@ public:
     void set_durable_voice_state(DurableVoiceUi state);
     enum class NativeVoiceProgress { Unknown, Queued, Processing, Failed };
     void set_native_voice_progress(NativeVoiceProgress stage);
+    enum class NativeReplyAudio { None, Waiting, Playing, Skipped, Unavailable, Complete };
+    void set_native_reply_audio(NativeReplyAudio state);
+    bool voice_view_visible(std::string_view request) const;
     bool mirror_talk_available() const;
     bool pairing_qa_update(unsigned generation,PairUi state,std::string_view public_payload={});
     bool pairing_qa_view(unsigned generation,std::string_view view);
@@ -193,6 +196,9 @@ private:
     NativeVoiceProgress native_voice_progress_=NativeVoiceProgress::Unknown;
     uint64_t durable_voice_until_=0,native_voice_wait_since_=0;
     bool native_voice_slow_=false;
+    NativeReplyAudio native_reply_audio_=NativeReplyAudio::None;
+    lv_obj_t* generated_body_=nullptr;
+    std::string generated_rendered_id_;
     PairUi pairing_state_=PairUi::Idle;
     UnlinkUi unlink_ui_=UnlinkUi::None;
     std::function<bool(std::string)> site_selector_;

@@ -81,7 +81,7 @@ class EspHttpsSession {
   const auto json=[&](size_t n){return !payload.empty()&&payload.size()<=n&&payload.find('\0')==payload.npos&&meta.empty();};
   const bool valid=frame?(route=="/durable/device/frame/upload"&&meta.size()<=512&&!meta.empty()&&payload.size()>=180&&payload.size()<=65552):
    upload?(route=="/durable/device/voice/audio-upload"&&payload.size()>=AudioMin+16&&payload.size()<=AudioMax+16&&!meta.empty()&&meta.size()<=1024):
-   play?(route=="/durable/device/voice/audio-playback"&&json(512)):
+   play?((route=="/durable/device/voice/audio-playback"||route=="/durable/device/voice/audio-playback-v2")&&json(512)):
    mode==Mode::Offer?(route=="/durable/device/voice/audio-offer"&&json(512)):(devicePath(route)&&json(8192));
   if(!clockSynced||!siteOrigin(approvedOrigin)||!valid||cap==0||cap>(play?AudioMax+28:audio?1024:14000)||
      (play&&heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM)<AudioMax+28+4096)){reset();return 0;}
@@ -107,7 +107,7 @@ class EspHttpsSession {
   const auto elapsed=esp_timer_get_time()-buffer_.start;
   const bool cleared=clearRequest();
   const bool success=status>=200&&status<300;
-  const auto expected=play&&success?"application/octet-stream":"application/json";
+  const auto expected=play&&status==200?"application/octet-stream":"application/json";
   if(rc!=ESP_OK||!complete||elapsed<0||elapsed>15000000||buffer_.bad||!buffer_.hasType||buffer_.type!=expected||status<200||status>=600||
     (status>=300&&status<400)||(audio?buffer_.media.empty():buffer_.data.empty())||!cleared){reset();return 0;}
   // Preserve a valid response while closing on server close / audio denial /
@@ -124,7 +124,7 @@ class EspHttpsSession {
  }
  NativeAudioHttpReply postAudio(std::string_view origin,std::string_view route,std::string_view json,std::span<const uint8_t> binary={},std::string_view meta={},bool clockSynced=true){
   NativeAudioHttpReply result;
-  const bool upload=route=="/durable/device/voice/audio-upload",play=route=="/durable/device/voice/audio-playback";
+  const bool upload=route=="/durable/device/voice/audio-upload",play=route=="/durable/device/voice/audio-playback"||route=="/durable/device/voice/audio-playback-v2";
   if((upload&&!json.empty())||(!upload&&(!binary.empty()||!meta.empty()))){reset();return result;}
   const auto payload=upload?std::string_view(reinterpret_cast<const char*>(binary.data()),binary.size()):json;
   result.status=perform(origin,route,payload,meta,play?AudioMax+28:1024,clockSynced,upload?Mode::Upload:play?Mode::Playback:Mode::Offer);

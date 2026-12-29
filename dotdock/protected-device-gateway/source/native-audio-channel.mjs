@@ -53,14 +53,29 @@ export class NativeAudioChannel {
  async playback(a,now=Date.now()){
   must(exact(a,['box','request_id','ts','nonce','proof']));
   const {r,k}=await this.proof('playback',a,now);
-  const plain=await this.reply.playback(r.owner,r.request_id,now);
+  return this.playbackWire(r,k,a,now)
+ }
+ // Distinct proof domain preserves old clients: only explicit v2 poll can
+ // receive authenticated status. Never retry a failed/ambiguous consume.
+ async playbackPoll(a,now=Date.now()){
+  must(exact(a,['box','request_id','ts','nonce','proof']));
+  const {r,k}=await this.proof('playback-poll',a,now);
+  const stage=await this.reply.playbackState(r.owner,r.request_id,now);
+  if(stage!=='unavailable')must(await this.events.permitsContext(r.box,r.request_id));
+  if(stage==='ready')return {status:200,wire:await this.playbackWire(r,k,a,now,true)};
+  must(stage==='waiting'||stage==='unavailable');
+  return {status:202,body:{audio:stage,proof:await mac(k.reader,nativeAudioProofText('playback-stage',this.origin,r,a,[stage]))}}
+ }
+ async playbackWire(r,k,a,now,requireEvent=false){
+  const plain=await this.reply.playback(r.owner,r.request_id,now,requireEvent);
   const iv=crypto.getRandomValues(new Uint8Array(12)),aad=E.encode(['dotdock/native-audio/playback/v1',this.origin,r.owner,r.box,r.request_id,r.expires,a.nonce,plain.length].join('\n'));
   try{
    // Domain distinct AAD plus fresh IV under the already sealed per-device
    // status key; never send plaintext PCM over network or to unbound client.
    const key=await crypto.subtle.importKey('raw',bytes(k.status),'AES-GCM',false,['encrypt']);
    const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad,tagLength:128},key,plain));
-   const b=new Uint8Array(iv.length+ct.length);b.set(iv);b.set(ct,iv.length);return b
+   const b=new Uint8Array(iv.length+ct.length);b.set(iv);b.set(ct,iv.length);
+   if(requireEvent&&!await this.reply.playbackStillAuthorized(r.owner,r.request_id)){b.fill(0);throw Error('denied')}return b
   }finally{plain.fill(0)}
  }
 }

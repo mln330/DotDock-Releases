@@ -1,6 +1,6 @@
 // Local production candidate: synthetic reply fixture only. No user data,
 // actual model invocation, HTTP, Site access changes, or third-party calls.
-import {dbNow} from './durable-voice.mjs';
+import {dbNow,readyDeadline} from './durable-voice.mjs';
 import {publicView,publicText} from './public-view.mjs';
 import {openKeys,encodeView} from './durable-d1.mjs';
 const E=new TextEncoder();
@@ -13,6 +13,10 @@ const validTime=(t,n)=>Number.isSafeInteger(t)&&Number.isSafeInteger(n)&&Math.ab
 const eq=(a,b)=>{if(!hex(a,64)||!hex(b,64))return false;let v=0;for(let i=0;i<64;i++)v|=a.charCodeAt(i)^b.charCodeAt(i);return v===0};
 const lease="EXISTS(SELECT 1 FROM durable_link WHERE box=? AND owner=? AND revision=? AND phase='active')";
 const args=r=>[r.box,r.owner,r.revision];
+const readyEvent=`EXISTS(SELECT 1 FROM durable_event_outbox e JOIN durable_event_subscription s ON s.box=e.box AND s.owner=e.owner AND s.revision=e.revision
+ WHERE e.request_id=durable_voice_reply.request_id AND e.box=durable_voice_reply.box AND e.owner=durable_voice_reply.owner AND e.revision=durable_voice_reply.revision
+ AND e.state IN ('dispatching','delivered') AND e.expires>${dbNow} AND s.state='armed' AND s.expires>${dbNow}
+ AND (e.prewake=0 OR e.subscription_id=s.subscription_id) AND ${readyDeadline('e')})`;
 const readyVoice=`EXISTS(SELECT 1 FROM durable_voice WHERE request_id=? AND owner=? AND box=? AND revision=? AND state='claimed' AND expires>? AND expires>${dbNow})`;
 function vv(r,t){return [r.request_id,r.owner,r.box,r.revision,t]}
 async function sha(b){return hx(await crypto.subtle.digest('SHA-256',b))}
@@ -69,11 +73,29 @@ export class DurableReply{
  async maybeComplete(r){
   await this.db.prepare("UPDATE durable_voice SET state='complete' WHERE request_id=? AND state='claimed' AND EXISTS(SELECT 1 FROM durable_voice_reply WHERE request_id=? AND device_delivered=1 AND audio_state='consumed')").bind(r.request_id,r.request_id).run()
  }
+ // Read only phase metadata; exact owner, device revision, existing
+ // encrypted reply expiry and current active link. No audio consumption.
+ async playbackStillAuthorized(owner,request){
+  const x=await this.db.prepare(`SELECT request_id FROM durable_voice_reply WHERE request_id=? AND owner=? AND audio_state='consumed' AND device_delivered=1 AND expires>${dbNow}
+   AND ${readyEvent} AND EXISTS(SELECT 1 FROM durable_voice v JOIN durable_link l ON l.box=v.box AND l.owner=v.owner AND l.revision=v.revision
+   WHERE v.request_id=durable_voice_reply.request_id AND v.owner=durable_voice_reply.owner AND v.box=durable_voice_reply.box AND v.revision=durable_voice_reply.revision
+   AND v.state IN ('claimed','complete') AND v.expires>${dbNow} AND l.phase='active')`).bind(request,owner).first();return x?.request_id===request;
+ }
+ async playbackState(owner,request,now=Date.now()){
+  const x=await this.db.prepare(`SELECT v.state AS voice_state,r.audio_state FROM durable_voice v
+   JOIN durable_voice_reply r ON r.request_id=v.request_id AND r.owner=v.owner AND r.box=v.box AND r.revision=v.revision
+   JOIN durable_link l ON l.box=v.box AND l.owner=v.owner AND l.revision=v.revision
+   WHERE v.request_id=? AND v.owner=? AND v.state IN ('claimed','complete') AND l.phase='active'
+   AND v.expires>? AND v.expires>${dbNow} AND r.expires>? AND r.expires>${dbNow} AND r.device_delivered=1`).bind(request,owner,now,now).first();must(x);
+  if(x.voice_state==='claimed'&&x.audio_state==='waiting')return 'waiting';
+  if(x.voice_state==='claimed'&&x.audio_state==='ready')return 'ready';
+  return 'unavailable';
+ }
  // Caller MUST be signed-in exact owner; no public audio return.
- async playback(owner,request,now=Date.now()){
+ async playback(owner,request,now=Date.now(),requireEvent=false){
   const r=await this.req(request,now),v=await this.reply(r,now);
   must(r.owner===owner&&v.audio_state==='ready'&&hex(v.audio_iv,24)&&typeof v.audio_cipher==='string'&&v.audio_cipher.length<=2*(320044+16)&&hex(v.audio_cipher,v.audio_cipher.length));
-  const claim=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='consumed',audio_iv='',audio_cipher='' WHERE request_id=? AND owner=? AND audio_state='ready' AND expires>? AND expires>${dbNow} AND ${lease} AND ${readyVoice}`).bind(request,owner,now,...args(r),...vv(r,now)).run();must(claim.meta.changes===1);
+  const claim=await this.db.prepare(`UPDATE durable_voice_reply SET audio_state='consumed',audio_iv='',audio_cipher='' WHERE request_id=? AND owner=? AND audio_state='ready' AND expires>? AND expires>${dbNow} AND ${lease} AND ${readyVoice} AND ${requireEvent?readyEvent+' AND device_delivered=1':'1'}`).bind(request,owner,now,...args(r),...vv(r,now)).run();must(claim.meta.changes===1);
   const plain=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.audio_iv),additionalData:E.encode(ctx(this.origin,r))},await audioKey(this.worker,this.origin,r),bytes(v.audio_cipher)));
   if(!wav(plain)){plain.fill(0);throw Error('denied')}
   await this.maybeComplete(r);return plain

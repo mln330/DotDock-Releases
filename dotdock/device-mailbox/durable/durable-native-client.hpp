@@ -183,7 +183,7 @@ class DurableDeviceClient {
   const bool ok=openAndCommit(*l,r,now,view,true);if(ok){const auto* saved=link_.linked();if(!saved)return false;awaitingAck_=saved->last;}return ok;
  }
  // Only invoke after the private display sink reports successful native render.
- bool ackRenderedVoice(uint64_t now){
+ bool ackRenderedVoice(uint64_t now,bool keepRequest=false){
   const auto* l=check(now);if(!l||!awaitingAck_||request_.empty()||now>=requestExpires_)return false;
   Nonce n{};if(!getNonce(n))return false;const auto box=tohex(l->box),owner=tohex(l->owner),ns=tohex(n),ts=std::to_string(now),seq=std::to_string(awaitingAck_);
   const auto msg="dotdock/durable/reply/ack/v1\n"+origin_+"\n"+owner+"\n"+box+"\n"+request_+"\n"+std::to_string(requestExpires_)+"\n"+seq+"\n"+ts+"\n"+ns;
@@ -192,7 +192,7 @@ class DurableDeviceClient {
   const auto r=transport_(origin_,"/durable/device/voice/ack",body,96);
   if(r.receivedAt&&(r.receivedAt<now||r.receivedAt>=requestExpires_||r.receivedAt-now>15000))return false;
   if(r.status!=200||r.body!="{\"acked\":true,\"seq\":"+seq+"}")return false;
-  request_.clear();requestExpires_=0;awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;return true;
+  if(!keepRequest){request_.clear();requestExpires_=0;}awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;return true;
  }
  uint64_t viewIssued()const{return lastIssued_;}
  uint64_t viewExpires()const{return lastExpires_;}
