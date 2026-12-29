@@ -1,0 +1,30 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+const [modulePath,outPath,configPath]=process.argv.slice(2);fs.mkdirSync(outPath,{recursive:true});
+globalThis.ImageData=class {constructor(data,w,h){this.data=data;this.width=w;this.height=h;}};
+let frame,frames=0;
+const canvas={getContext(){return{putImageData(image){frame=Buffer.from(image.data);frames++;}}}};
+const create=(await import(pathToFileURL(path.resolve(modulePath)))).default;
+const M=await create({canvas});
+const call=(name,args=[],types=[])=>M.ccall(name,'number',types,args);
+call('dd_render_init');if(configPath){const config=JSON.parse(fs.readFileSync(configPath));call('dd_render_identity',[config.presentation.display_name],['string']);}let now=0;
+const tick=(ms)=>{now+=ms;call('dd_render_tick',[ms],['number']);};
+const touch=(x,y,p)=>call('dd_render_touch',[x,y,p],['number','number','number']);
+const tap=(x,y)=>{touch(x,y,1);tick(110);touch(x,y,0);tick(80);};
+const results={};
+function shot(name){tick(50);assert.equal(frame.length,320*480*4);fs.writeFileSync(path.join(outPath,name+'.rgba'),frame);results[name]=crypto.createHash('sha256').update(frame).digest('hex');}
+shot('home');tap(160,364);shot('listening');tick(1300);shot('confirm');tap(160,364);shot('queued');tick(2500);shot('private');tap(160,364);shot('reply');
+tap(125,450);shot('apps');tap(160,204);shot('cost');const before=Buffer.from(frame);tap(235,351);shot('cost-adjusted');assert.notDeepEqual(before,frame);
+tap(125,450);tap(160,364);shot('generated');tap(160,394);touch(160,380,1);tick(50);for(let i=1;i<=8;i++){touch(160,380-i*20,1);tick(50);}touch(160,220,0);tick(250);shot('generated-details');
+const novel={version:1,view_id:'sample-drill',title:'Compact drill chart',nodes:[{type:'heading',text:'A new workshop view'},{type:'metric',label:'Pilot drill',value:4.2,unit:'mm'},{type:'list',items:['M5 thread: 4.2 mm pilot','M6 thread: 5.0 mm pilot']},{type:'button',label:'Why these sizes?',action:'toggle-details',details:[{type:'text',text:'Example reference only. Confirm the thread standard and material before use.'}]}]};
+// Finite numeric metrics use the same representation as the relay.
+novel.nodes[1].value=4.2;assert.equal(call('dd_render_view',[JSON.stringify(novel)],['string']),1);shot('generated-drill');
+const long={version:1,view_id:'long-labels',title:'Long label check',nodes:[{type:'card',title:'A deliberately long but bounded card title',children:[{type:'text',text:'A useful explanation can take more than one line. The content stays in the scroll area and keeps Home, Apps, Inbox and Setup accessible.'},{type:'metric',label:'Remaining blue material after the current print',value:380,unit:'g'}]}]};
+assert.equal(call('dd_render_view',[JSON.stringify(long)],['string']),1);shot('long-labels');
+assert.equal(call('dd_render_view',[JSON.stringify({version:1,view_id:'bad',title:'Bad',nodes:[{type:'html',text:'script'}]})],['string']),0);shot('rejected');
+tap(270,450);shot('settings');call('dd_render_identity',['An unusually long name'],['string']);tap(50,450);shot('long-name');
+assert.equal(new Set(Object.values(results)).size,Object.keys(results).length);
+fs.writeFileSync(path.join(outPath,'results.json'),JSON.stringify({frames,states:results,checks:['native touch flow','local calculator changes','generated view','local expandable details','novel drill composition','long labels','invalid spec rejected','configurable identity'],network:false},null,2));console.log('PASS actual native LVGL WASM: '+Object.keys(results).length+' frames, touch/local app/generated/rejection/long-label flows');

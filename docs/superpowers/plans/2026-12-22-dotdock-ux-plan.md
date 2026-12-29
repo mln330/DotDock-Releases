@@ -1,0 +1,3 @@
+# Authorized UX execution
+
+Preserve Day 1 branch and plain Wisp. Implement native screen, review actual 320x480 frames, repair wrapped navigation, calibrate 49mm-wide print artifact, test touch flows and privacy states. Build a bounded ViewSpec renderer and novel data fixtures; exercise actual callbacks/rejection/long content. Rebuild same native sources to WASM without another deployment. Compile ESP32 and run selected plus complete regression; report legacy failures rather than suppressing them. Deliver source, firmware, current WASM, screenshots and acceptance record. Pairing/live account data remain blocked until explicit security signoff.

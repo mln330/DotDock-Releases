@@ -1,0 +1,57 @@
+{
+  "source_commit": "f5beda0a4d6b77d5406915a89f58d27a6e9329d6",
+  "sdk": "ESP-IDF v6.0.3",
+  "flags": {
+    "DOTDOCK_HEADLESS": "ON",
+    "DOTDOCK_HEADLESS_USB_BRIDGE": "ON"
+  },
+  "physical_hardware_tested": false,
+  "target_link_tested": true,
+  "app_partition_bytes": 4063232,
+  "targets": {
+    "ESP32-4MB": {
+      "manifest": {
+        "bootloader/bootloader.bin": {
+          "bytes": 26240,
+          "sha256": "6f68a0fd09ee6d4632b4b4d53c6f723a1b3b231264c795348b710ef6333fd4d5"
+        },
+        "partition_table/partition-table.bin": {
+          "bytes": 3072,
+          "sha256": "1d96127072ec814fe820dbc0c3d3d0c94cbd4c739d2ba5251419fc09bcd1d731"
+        },
+        "dotdock_headless.bin": {
+          "bytes": 1465552,
+          "sha256": "2237a8471a1ac2231089f42efcd8adabd7c7bcac2ee6dd617cb5ac36e8ae4fe7"
+        },
+        "flash_args": {
+          "bytes": 156,
+          "sha256": "39cc0274e92f13bd0d25a0104bea2033ab7b2e88ef69e2aabfd99a0236f49944"
+        }
+      },
+      "static_dram_data_bytes": 17562,
+      "static_dram_bss_bytes": 46216
+    },
+    "ESP32-S3-8MB": {
+      "manifest": {
+        "bootloader/bootloader.bin": {
+          "bytes": 21184,
+          "sha256": "9aab0766bacbcbdd3f61a0b7d184623e9b1fb1135f9f0e2b5589e469efa2708a"
+        },
+        "partition_table/partition-table.bin": {
+          "bytes": 3072,
+          "sha256": "1d96127072ec814fe820dbc0c3d3d0c94cbd4c739d2ba5251419fc09bcd1d731"
+        },
+        "dotdock_headless.bin": {
+          "bytes": 1455216,
+          "sha256": "77c5acec429b1381391bc3dd045018e05c4e8ec2d1ffff719bb4524d58c82540"
+        },
+        "flash_args": {
+          "bytes": 153,
+          "sha256": "3f7fb917c5c4273eb3be8bb063ec9043a78a6d9de5bc649dcd0e1abb46b5bbac"
+        }
+      },
+      "static_dram_data_bytes": 20476,
+      "static_dram_bss_bytes": 44544
+    }
+  }
+}

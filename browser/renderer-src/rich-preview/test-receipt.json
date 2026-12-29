@@ -1,0 +1,11 @@
+{
+  "frames": 21,
+  "checks": 20,
+  "network": false,
+  "frames_sha256": {
+    "weather-rich": "3661891b9cbd11d77b43ec7a5bb166f4e37df44eeafdea305cb2a87a744eb8bd",
+    "workshop-rich": "7f3a4337c339dd30880c1b973a2334829a495816d500880e9bc40f220d72703b",
+    "v1-compat": "353b6258adcc500aea0c9e06f9e54b488b7fc5a983fa51290a72e4be13b48d6d",
+    "long-labels": "491be7bbf4b490ea527d59ffa47cd556f3601bb2073476496ef8d123da742db2"
+  }
+}

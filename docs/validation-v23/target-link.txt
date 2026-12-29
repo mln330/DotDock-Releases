@@ -1,0 +1,96 @@
+ABI-dependent objects: ['esp-idf/wisp_shell/CMakeFiles/__idf_wisp_shell.dir/src/dotdock_home.cpp.obj', 'esp-idf/wisp_shell/CMakeFiles/__idf_wisp_shell.dir/src/dotdock_scene.cpp.obj', 'esp-idf/wisp_shell/CMakeFiles/__idf_wisp_shell.dir/src/home.cpp.obj', 'esp-idf/wisp_shell/CMakeFiles/__idf_wisp_shell.dir/src/shell.cpp.obj']
+Compile dotdock_calc.cpp
+Compile dotdock_home.cpp
+Compile dotdock_scene.cpp
+Compile home.cpp
+Compile shell.cpp
+Link target with original build libs and rebuilt ABI dependents
+<workspace>/dotdock-source/firmware/build-dotdock/wisp.elf
+<workspace>/dotdock-source/firmware/build-dotdock/wisp.elf  :
+section                     size         addr
+.rtc.text                     92   1611653120
+.rtc.force_fast                4   1611653212
+.rtc_noinit                  456   1342177280
+.rtc.force_slow               36   1342177736
+.rtc_reserved                 40   1611661272
+.iram0.vectors              1028   1077379072
+.iram0.text                94159   1077380100
+.dram0.dummy               95232   1070104576
+.dram0.data                20916   1070199808
+.noinit                        0   1070220724
+.dram0.bss                 25000   1070220728
+.flash.text              2698888   1107296288
+.flash_rodata_dummy      2752512   1006632992
+.flash.appdesc               304   1009385504
+.flash.rodata            1201640   1009385808
+.flash.tdata                  32   1010587448
+.flash.rodata_noload       14837   1010587480
+.ext_ram.dummy           3997664   1006632992
+.iram0.text_end               45   1077474259
+.iram0.data                    0   1077474304
+.iram0.bss                     0   1077474304
+.dram0.heap_start              0   1070245728
+.noload                        4            0
+.debug_aranges            209040            0
+.debug_info             66244735            0
+.debug_abbrev            2049756            0
+.debug_line             14190906            0
+.debug_frame              560212            0
+.debug_str              17072218            0
+.debug_loc              13846956            0
+.debug_ranges            2165936            0
+.debug_line_str            16357            0
+.debug_loclists           197859            0
+.debug_rnglists            23336            0
+.comment                     181            0
+.xtensa.info                  56            0
+.xt.prop                  119508            0
+.xt.lit                     2592            0
+Total                  127602537
+
+
+<target>/wisp.elf
+<target>/wisp.elf  :
+section                     size         addr
+.rtc.text                     92   1611653120
+.rtc.force_fast                4   1611653212
+.rtc_noinit                  456   1342177280
+.rtc.force_slow               36   1342177736
+.rtc_reserved                 40   1611661272
+.iram0.vectors              1028   1077379072
+.iram0.text                94159   1077380100
+.dram0.dummy               95232   1070104576
+.dram0.data                20916   1070199808
+.noinit                        0   1070220724
+.dram0.bss                 25000   1070220728
+.flash.text              2732580   1107296288
+.flash_rodata_dummy      2752512   1006632992
+.flash.appdesc               304   1009385504
+.flash.rodata            1283832   1009385808
+.flash.tdata                  32   1010669640
+.flash.rodata_noload       14837   1010669672
+.ext_ram.dummy           4063200   1006632992
+.iram0.text_end               45   1077474259
+.iram0.data                    0   1077474304
+.iram0.bss                     0   1077474304
+.dram0.heap_start              0   1070245728
+.noload                        4            0
+.debug_aranges            211032            0
+.debug_info             67069257            0
+.debug_abbrev            2057573            0
+.debug_line             14365379            0
+.debug_frame              566132            0
+.debug_str              17454198            0
+.debug_loc              14051416            0
+.debug_ranges            2195904            0
+.debug_line_str            16357            0
+.debug_loclists           197859            0
+.debug_rnglists            23336            0
+.comment                     181            0
+.xtensa.info                  56            0
+.xt.prop                  122640            0
+.xt.lit                     2584            0
+Total                  129418213
+
+
+PASS linked exact supplied native overlay on ESP32-S3 pinned IDF configuration, no physical device tested

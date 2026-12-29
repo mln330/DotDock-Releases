@@ -1,0 +1,12 @@
+# Name,    Type, SubType,  Offset,   Size
+# 16 MB QSPI flash (ESP32-S3 N16R8 module). Same layout as the 16 MB
+# reference board (boards/waveshare_esp32_s3_touch_amoled_2_16/
+# partitions.csv) and the same partition names (docs/porting-guide.md).
+nvs,       data, nvs,      0x9000,   0x6000
+otadata,   data, ota,      0xF000,   0x2000
+phy_init,  data, phy,      0x11000,  0x1000
+ota_0,     app,  ota_0,    0x20000,  0x480000
+ota_1,     app,  ota_1,    0x4A0000, 0x480000
+glyphs,    data, 0x41,     0x920000, 0x120000
+storage,   data, littlefs, 0xA40000, 0x2F0000
+fonts,     data, 0x40,     0xD30000, 0x2D0000

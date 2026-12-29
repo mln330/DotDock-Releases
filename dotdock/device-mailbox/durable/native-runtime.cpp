@@ -1,0 +1,193 @@
+#include "native-runtime.hpp"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "esp-sealed-store.hpp"
+#include "esp-protected-wifi.hpp"
+#include "esp-native-audio-http.hpp"
+#include <cstdio>
+#ifdef DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST
+#include "esp-native-frame.hpp"
+#endif
+#endif
+#include "wisp/shell/dotdock_scene.hpp"
+#include "wisp/shell/dotdock_home.hpp"
+namespace ddprod {
+#if CONFIG_IDF_TARGET_ESP32S3
+// No text, IDs, account fields, keys, addresses, audio lengths or wire data.
+static void voiceMetric(const char* stage,int64_t since,bool ok){
+ if(since>0)std::printf("DDVOICE1 stage=%s elapsed_ms=%lld ok=%d\n",stage,
+  static_cast<long long>((esp_timer_get_time()-since)/1000),ok?1:0);
+}
+#endif
+static bool validateNative(std::string_view s){return bool(wisp::shell::dotdock::validate_scene(s));}
+Decoder espNativeDecoder(){return nativeDecoder(ddmail::psa_decipher,validateNative);}
+NativeRuntime::NativeRuntime(nvs_handle_t h,bool verified,std::string_view origin,TrustedTime t):
+ storage_(h,verified),link_(storage_),time_(std::move(t)),origin_(origin),
+ https_(std::make_shared<EspHttpsSession>()),transport_(espTransport(time_,https_)),
+ enrollment_(link_,espCrypto(),transport_,origin),
+ client_(link_,espCrypto(),transport_,nativeDecoder(ddmail::psa_decipher,validateNative,idleScope_),origin){}
+NativeRuntime::NativeRuntime(ProtectedStore& protectedStorage,std::string_view origin,TrustedTime t,
+                             std::string_view approvedProtectedWorkOrigin,bool dashboardEnabled):
+ storage_(0,false),link_(protectedStorage),time_(std::move(t)),origin_(origin),
+ idleScope_(protectedStorage.available()&&siteOrigin(approvedProtectedWorkOrigin)&&approvedProtectedWorkOrigin==origin?
+            (dashboardEnabled?IdleViewScope::ProtectedDashboard:IdleViewScope::ProtectedWorkOnly):IdleViewScope::Disabled),
+ https_(std::make_shared<EspHttpsSession>()),transport_(espTransport(time_,https_)),
+ enrollment_(link_,espCrypto(),transport_,origin),
+ client_(link_,espCrypto(),transport_,nativeDecoder(ddmail::psa_decipher,validateNative,idleScope_),origin){}
+bool NativeRuntime::restore(){restored_=enrollment_.restore();return restored_&&link_.active();}
+ bool NativeRuntime::beginUnlink(){
+  // Hide/stop normal runtime even if sealing the pending flag fails.
+  waitingVoice_=renderConfirmed_=false;nativeVoiceStartUs_=0;https_->reset();workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;client_.resetSession();
+  unlinkWriteFailed_=!link_.markUnlinkPending();unlinkNext_=0;
+  return !unlinkWriteFailed_;
+ }
+bool NativeRuntime::startEnrollment(){const auto now=time_?time_():0;return now&&!unlinkPending()&&!unlinkWriteFailed()&&enrollment_.begin(now);}
+std::string NativeRuntime::offer()const{return enrollment_.publicOffer();}
+std::string_view NativeRuntime::compareCode()const{return enrollment_.comparisonCode();}
+bool NativeRuntime::compare(std::string_view code){const auto now=time_?time_():0;return now&&enrollment_.confirmCompared(code,now);}
+void NativeRuntime::cancelEnrollment(){enrollment_.cancelPending();}
+EnrollmentStep NativeRuntime::enrollmentStep()const{return enrollment_.step();}
+bool NativeRuntime::isLinked()const{return link_.active()&&!unlinkWriteFailed();}
+std::string NativeRuntime::linkedBox()const{const auto* l=link_.linked();return l?tohex(l->box):std::string{};}
+bool NativeRuntime::pushToTalk(){const auto now=time_?time_():0;if(!now||!isLinked()||!client_.requestVoice(now))return false;waitingVoice_=true;renderConfirmed_=false;next_=now+2000;return true;}
+bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav){
+#if CONFIG_IDF_TARGET_ESP32S3
+ nativeVoiceStartUs_=esp_timer_get_time();const auto requestStart=nativeVoiceStartUs_;
+ const auto fail=[&](){https_->reset();voiceMetric("submit_failed",nativeVoiceStartUs_,false);nativeVoiceStartUs_=0;ddmail::wipe(wav);return false;};
+ if(!nativeAudioEnabled()||!validWav(wav)||!pushToTalk())return fail();
+ voiceMetric("request",requestStart,true);
+ const auto* l=link_.linked();if(!l)return fail();
+ NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
+ std::string body,nonce;auto now=time_?time_():0;CaptureGrant g;
+ if(!audioProof(*l,c,"offer",now,{},body,nonce))return fail();
+ const auto offerStart=esp_timer_get_time();
+ auto offer=https_->postAudio(origin_,"/durable/device/voice/audio-offer",body,{}, {},now>=1600000000000ULL);now=time_?time_():0;
+ voiceMetric("offer",offerStart,offer.status==200);
+ if(offer.status!=200||!parseCaptureGrant(std::string_view(reinterpret_cast<const char*>(offer.bytes.data()),offer.bytes.size()),c,now,g))return fail();
+ const auto cryptoStart=esp_timer_get_time();SealedAudio sealed;if(!sealNativeAudio(g,wav,now,sealed))return fail();
+ voiceMetric("seal",cryptoStart,true);
+ now=time_?time_():0;
+ const auto extra=g.grant+"\n"+sealed.epk+"\n"+sealed.iv+"\n"+std::to_string(sealed.length)+"\n"+sealed.digest;
+ if(!audioProof(*l,c,"upload",now,extra,body,nonce,true)){ddmail::wipe(sealed.cipher);return fail();}
+ body+=",\"grant\":\""+g.grant+"\",\"epk\":\""+sealed.epk+"\",\"iv\":\""+sealed.iv+"\",\"length\":"+std::to_string(sealed.length)+",\"digest\":\""+sealed.digest+"\"}";
+ const auto uploadStart=esp_timer_get_time();
+ auto sent=https_->postAudio(origin_,"/durable/device/voice/audio-upload",{},sealed.cipher,body,now>=1600000000000ULL);ddmail::wipe(sealed.cipher);
+ voiceMetric("upload",uploadStart,sent.status==202);
+ if(sent.status!=202)return fail();
+ auto parsed=wisp::from_json(std::string_view(reinterpret_cast<const char*>(sent.bytes.data()),sent.bytes.size()),3);if(!parsed||parsed.value().type()!=wisp::Value::Type::Map)return fail();
+ const auto* id=parsed.value().find("request_id");const auto* wake=parsed.value().find("wake");
+ const bool queued=id&&id->type()==wisp::Value::Type::String&&id->as_string()==c.request&&wake&&wake->type()==wisp::Value::Type::String&&wake->as_string()=="queued";
+ if(!queued){return fail();}
+ voiceMetric("capture_done_to_event_queued",nativeVoiceStartUs_,true);return true;
+#else
+ (void)wav;return false;
+#endif
+}
+bool NativeRuntime::fetchNativePlayback(std::vector<uint8_t>& pcm){
+#if CONFIG_IDF_TARGET_ESP32S3
+ ddmail::wipe(pcm);pcm.clear();if(!nativeAudioEnabled()||!waitingVoice_)return false;const auto* l=link_.linked();if(!l)return false;
+ const auto now=time_?time_():0;NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
+ std::string body,nonce;if(!audioProof(*l,c,"playback",now,{},body,nonce))return false;
+ const auto playbackStart=esp_timer_get_time();auto w=https_->postAudio(origin_,"/durable/device/voice/audio-playback",body,{}, {},now>=1600000000000ULL);
+ const bool ok=w.status==200&&openNativePlayback(c,l->status,nonce,w.bytes,time_?time_():0,pcm);ddmail::wipe(w.bytes);if(ok){voiceMetric("playback_http_decrypt",playbackStart,true);voiceMetric("speaker_ready",nativeVoiceStartUs_,true);}return ok;
+#else
+ (void)pcm;return false;
+#endif
+}
+bool NativeRuntime::renderPublicVoice(wisp::shell::DotDockHome& home,std::string_view view){
+ if(!isLinked()||!waitingVoice_||!client_.waitingForRenderAck()||view.empty())return false;
+ const auto now=time_?time_():0;if(now<1600000000000ULL||client_.viewExpires()<=now||validateNativeStatus(view))return false;
+ auto parsed=wisp::from_json(view,12);if(!parsed||parsed.value().type()!=wisp::Value::Type::Map)return false;
+ const auto* id=parsed.value().find("view_id");if(!id||id->type()!=wisp::Value::Type::String||id->as_string()!="voice-"+std::string(client_.pendingRequest()))return false;
+ return bool(home.show_view(view));
+}
+bool NativeRuntime::renderPrivate(wisp::shell::DotDockHome& home,std::string_view view,bool privateSinkVerified){
+ if(!privateSinkVerified||!isLinked()||view.empty())return false;
+ const auto now=time_?time_():0,expiry=client_.viewExpires(),issued=client_.viewIssued();
+ if(now<1600000000000ULL||expiry<=now||issued>now+30000)return false;
+ if(validateNativeStatus(view)){
+  if(!nativeAudioEnabled()||expiry-now>7200000||!(receivedDashboard_&&idleScope_==IdleViewScope::ProtectedDashboard?validateDashboardStatus(view):validateWorkOnlyStatus(view)))return false;
+  const auto age=issued<=now?(now-issued)/1000:0;
+  home.set_status_link(true);
+  const bool applied=home.apply_status_snapshot(view,static_cast<unsigned>(expiry-now),static_cast<unsigned>(age));
+  if(applied){workExpires_=expiry;dashboardShown_=receivedDashboard_;}
+  return applied;
+ }
+ // The caller must wait for actual frame completion before renderedVoice().
+ if(!waitingVoice_||expiry-now>120000)return false;
+ return bool(home.show_view(view));
+}
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST)
+bool NativeRuntime::beginNativeFrame(EspFrameSession& frame){
+ const auto now=time_?time_():0,expires=client_.viewExpires();const auto* l=link_.linked();
+ return l&&now>=1600000000000ULL&&expires>now&&frame.begin(*l,origin_,now,expires);
+}
+bool NativeRuntime::beginMirrorFrame(EspFrameSession& frame,uint64_t expires,bool talk){
+ const auto now=time_?time_():0;const auto* l=link_.linked();return l&&now>=1600000000000ULL&&expires>now&&expires-now<=30000&&frame.begin(*l,origin_,now,expires,true,talk);
+}
+bool NativeRuntime::pollMirror(MirrorCommand& command){const auto now=time_?time_():0;return now&&client_.pollMirror(now,command);}
+bool NativeRuntime::finishNativeFrame(EspFrameSession& frame,FramePacket& packet){const auto* l=link_.linked();const auto now=time_?time_():0;return l&&now&&frame.finish(*l,now,packet);}
+bool NativeRuntime::publishNativeFrame(const FramePacket& p){const auto* l=link_.linked();const auto now=time_?time_():0;return l&&l->last==p.seq&&now&&espPostFrame(*https_,origin_,p,now,true);}
+#endif
+bool NativeRuntime::renderedVoice(){const auto now=time_?time_():0;if(!now||!client_.waitingForRenderAck()||!client_.voicePending(now))return false;renderConfirmed_=true;next_=now;
+#if CONFIG_IDF_TARGET_ESP32S3
+ if(nativeAudioEnabled())voiceMetric("speaker_finished",nativeVoiceStartUs_,true);
+#endif
+ return true;}
+bool NativeRuntime::tick(std::string& view){
+ view.clear();const auto now=time_?time_():0;if(now<1600000000000ULL)return false;
+ if(unlinkWriteFailed_)return false;
+ if(link_.unlinkPending()){
+  if(now>=unlinkNext_){unlinkNext_=now+5000;if(client_.unlink()){enrollment_.restore();restored_=false;unlinkNext_=0;next_=gestureNext_=workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;}}
+  return false;
+ }
+ const auto step=enrollment_.poll(now);if(step!=EnrollmentStep::Active||!isLinked())return false;
+ if(!waitingVoice_){
+  // Exactly one idle network operation per tick. Give periodic data polling
+  // priority when due, then process UI actions before the next gesture poll.
+  if(now>=next_){
+   const bool dashboard=idleScope_==IdleViewScope::ProtectedDashboard&&now>=dashboardRetry_;
+   const bool restore=nativeAudioEnabled()&&(workExpires_<=now||dashboard!=dashboardShown_);
+   const auto checker=dashboard?validateDashboardStatus:validateWorkOnlyStatus;
+   const bool got=client_.pollView(now,view,restore,dashboard,nativeAudioEnabled()?std::function<bool(std::string_view)>(checker):std::function<bool(std::string_view)>{});
+   const auto checked=time_?time_():now;next_=checked+15000;
+   if(dashboard&&client_.takeStatusDenied()){
+    // Explicit denial/no snapshot: immediately hide a previous dashboard,
+    // then retrieve the independent work-only feed. Don't clear an already
+    // displayed work-only snapshot every time we probe the optional scope.
+    if(dashboardShown_){statusDenied_=true;workExpires_=0;dashboardShown_=false;}
+    dashboardRetry_=checked+60000;next_=checked;
+    return false;
+   }
+   if(got)receivedDashboard_=dashboard;
+   return got;
+  }
+  if(!nativeAudioEnabled()&&now>=gestureNext_){
+   const bool talk=client_.pollTalkGesture(now);gestureNext_=(time_?time_():now)+4000;
+   if(talk)pushToTalk();
+  }
+  return false;
+ }
+ if(now<next_)return false;
+ if(waitingVoice_){
+  next_=now+2000;
+  if(client_.waitingForRenderAck()){
+   if(renderConfirmed_&&client_.ackRenderedVoice(now)){
+#if CONFIG_IDF_TARGET_ESP32S3
+    if(nativeAudioEnabled())voiceMetric("ack",nativeVoiceStartUs_,true);
+#endif
+    nativeVoiceStartUs_=0;waitingVoice_=false;renderConfirmed_=false;next_=now+10000;return false;}
+  }else if(client_.fetchVoiceReply(now,view)){
+#if CONFIG_IDF_TARGET_ESP32S3
+   if(nativeAudioEnabled())voiceMetric("view_received",nativeVoiceStartUs_,true);
+#endif
+   return true;}
+  if(client_.voicePending(now))return false;
+  waitingVoice_=false;renderConfirmed_=false;https_->reset();
+#if CONFIG_IDF_TARGET_ESP32S3
+  if(nativeAudioEnabled())voiceMetric("timeout",nativeVoiceStartUs_,false);
+#endif
+  nativeVoiceStartUs_=0;
+ }
+ return false;
+}
+}

@@ -1,0 +1,339 @@
+// Physical touchscreen production candidate. Never export private pixels or
+// store plaintext link keys. Requires separately commissioned hardware root,
+// secure boot and encrypted storage. No eFuse/bootloader/partition writes here.
+#include "appliance_durable.hpp"
+#include "appliance_ota.hpp"
+#include "native-runtime.hpp"
+#include "esp-sealed-store.hpp"
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+#include "sealed-origin.hpp"
+#include "esp_system.h"
+#endif
+#include "esp_flash_encrypt.h"
+#include "esp_partition.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/task.h"
+#include "wisp/app/app.hpp"
+#include "wisp/shell/home.hpp"
+#include "wisp/shell/shell.hpp"
+#include "wisp/ui/ui_runtime.hpp"
+#include "wisp/net/wifi_service.hpp"
+#include "wisp/net/time_sync.hpp"
+#include "wisp/hal/audio.hpp"
+#include "wisp/os/large.hpp"
+#include "native-audio-wire.hpp"
+#include <atomic>
+#include <mutex>
+#include <new>
+#include <sys/time.h>
+namespace ddappliance {
+namespace {
+using Home=wisp::shell::DotDockHome;
+using Action=Home::PairAction;
+using Ui=Home::PairUi;
+using Voice=Home::DurableVoiceUi;
+constexpr auto Origin=DOTDOCK_DURABLE_ORIGIN;
+// This must be absent for the public commissioning build. Only the separately
+// verified protected device gateway may be supplied; never the public relay.
+#ifdef DOTDOCK_PROTECTED_WORK_ORIGIN
+constexpr std::string_view ProtectedWorkOrigin=DOTDOCK_PROTECTED_WORK_ORIGIN;
+static_assert(ProtectedWorkOrigin==std::string_view(Origin));
+#else
+constexpr std::string_view ProtectedWorkOrigin{};
+#endif
+constexpr unsigned Slot=DOTDOCK_DURABLE_ROOT_SLOT;
+struct Command{Action action;unsigned generation;};
+QueueHandle_t queue=nullptr;
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+struct OriginCommand{std::array<char,161> origin{};};
+QueueHandle_t originQueue=nullptr;
+#endif
+std::atomic<unsigned> current{0};
+// UI gesture only: 0 idle, 1 physically held, 2 released, 3 cancelled.
+// No always-on or remote microphone; only the actual native Talk control.
+std::atomic<unsigned> captureState{0};
+std::atomic<bool> nativeReady{false},captureInFlight{false},captureLimit{false},unlinkRequested{false};
+TaskHandle_t captureTask=nullptr;QueueHandle_t captureResults=nullptr;
+std::mutex gestureGate;
+struct CapturePacket {wisp::os::LargeBuffer data;};
+
+using Gesture=Home::NativeAudioGesture;
+bool audioGesture(Gesture action){
+ std::lock_guard lock(gestureGate);
+ if(action==Gesture::Press){
+  unsigned expected=0;if(!captureTask||!nativeReady.exchange(false)||!captureState.compare_exchange_strong(expected,1))return false;
+  ota_interrupt_check();captureLimit.store(false);captureInFlight.store(true);xTaskNotifyGive(captureTask);return true;
+ }
+ unsigned expected=1;
+ if(captureState.compare_exchange_strong(expected,action==Gesture::Release?2:3))return true;
+ return action==Gesture::Release&&captureLimit.load();
+}
+wisp::os::LargeBuffer capture(wisp::app::App& app){
+ auto audio=app.registry().get<wisp::hal::AudioIn>("audio_in.main");
+ auto data=wisp::os::LargeBuffer::allocate(ddprod::AudioMax);size_t count=0;bool ok=data.ok()&&audio&&captureState.load()==1;
+ if(ok)ok=bool(audio->open({16000,1}));
+ if(ok){
+  const auto start=esp_timer_get_time();
+  while(captureState.load()==1&&count<160000&&esp_timer_get_time()-start<10000000){
+   const auto cap=std::min<size_t>(320,160000-count);
+   const auto n=audio->read(reinterpret_cast<int16_t*>(data.data()+44)+count,cap);
+   if(!n||n.value()>cap||!n.value()){ok=false;break;}count+=n.value();
+  }
+  audio->close();
+ }
+ // Never send a cancelled capture. At the 10s limit, submit only exactly
+ // microphone samples acquired while the physical control was held.
+ unsigned held=1;if(captureState.compare_exchange_strong(held,2))captureLimit.store(true);
+ const auto state=captureState.exchange(0);
+ if(!ok||state!=2||count<1600){if(data.ok())ddmail::wipe(data.span());return {};}
+ data.truncate(44+count*2);if(!ddprod::wavHeader(data.span())){ddmail::wipe(data.span());return {};}return data;
+}
+void captureWorker(void* raw){
+ auto& app=*static_cast<wisp::app::App*>(raw);
+ for(;;){
+  ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+  auto* p=new(std::nothrow) CapturePacket{capture(app)};
+  if(!p||xQueueSend(captureResults,&p,0)!=pdTRUE){
+   if(p){if(p->data.ok())ddmail::wipe(p->data.span());delete p;}
+   captureState.store(0);captureInFlight.store(false);
+  }
+ }
+}
+bool play(wisp::app::App& app,std::vector<uint8_t>& raw){
+ const auto out=app.registry().get<wisp::hal::AudioOut>("audio_out.main");
+ bool ok=ddprod::validWav(raw)&&out&&bool(out->open({16000,1}));
+ if(ok){size_t offset=0,n=(raw.size()-44)/2;while(offset<n&&!unlinkRequested.load()){const size_t cap=std::min<size_t>(320,n-offset);
+   const auto count=out->write(reinterpret_cast<const int16_t*>(raw.data()+44)+offset,cap);
+   if(!count||!count.value()||count.value()>cap){ok=false;break;}offset+=count.value();
+  }if(offset<n)ok=false;out->close();}
+ ddmail::wipe(raw);raw.clear();return ok;
+}
+bool securePanelReady(){
+ const auto* storage=esp_partition_find_first(ESP_PARTITION_TYPE_DATA,ESP_PARTITION_SUBTYPE_ANY,"storage");
+ return ddprod::privateBootRoot(Slot,true)&&esp_efuse_is_flash_encryption_enabled()&&storage&&storage->encrypted;
+}
+wisp::shell::Home* panel(wisp::app::App& app){auto* s=app.shell();return s?s->home():nullptr;}
+bool online(wisp::app::App& app){return app.wifi()&&app.wifi()->status().state==wisp::net::WifiState::Connected;}
+uint64_t trustedNow(wisp::app::App& app){
+ if(!online(app)||!app.time_sync()||!app.time_sync()->status().synced)return 0;
+ timeval t{};if(gettimeofday(&t,nullptr)!=0||t.tv_sec<1704067200)return 0;
+ return uint64_t(t.tv_sec)*1000+uint64_t(t.tv_usec)/1000;
+}
+void update(wisp::app::App& app,unsigned generation,Ui state,std::string payload={}){
+ if(current.load()!=generation)return;
+ (void)app.ui()->post([&app,generation,state,p=std::move(payload)]{if(current.load()==generation)if(auto* h=panel(app))h->dotdock_panel().pairing_qa_update(generation,state,p);});
+}
+void linked(wisp::app::App& app,bool on){
+ (void)app.ui()->post([&app,on]{if(auto* h=panel(app))h->dotdock_panel().set_durable_device_link(on);});
+}
+void unlinkUi(wisp::app::App& app,Home::UnlinkUi state){
+ app.ui()->run_blocking([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_unlink_state(state);});
+}
+void voice(wisp::app::App& app,Voice state){
+ (void)app.ui()->post([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
+}
+bool render(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view view,bool exactVoice){
+ if(!securePanelReady()||unlinkRequested.load())return false;
+ bool result=false;
+ // Worker owns runtime, and is blocked while UI uses it. No concurrent
+ // crypto or LVGL calls; never acknowledge mere layout or screenshot.
+ app.ui()->run_blocking([&]{
+  auto* h=panel(app);if(!h||!securePanelReady()||unlinkRequested.load())return;
+  if(exactVoice&&lv_screen_active()!=h->screen())return;
+  if(!runtime.renderPrivate(h->dotdock_panel(),view,true))return;
+  result=!exactVoice||app.ui()->verify_full_panel_frame();
+ });
+ return result;
+}
+void run(void* raw){
+ auto& app=*static_cast<wisp::app::App*>(raw);
+ nvs_handle_t nvs=0;
+ if(!securePanelReady()||nvs_open("dd_secure",NVS_READWRITE,&nvs)!=ESP_OK){printf("DotDock secure setup required; link disabled\n");vTaskDelete(nullptr);return;}
+ ddprod::EspRawBlobStore rawStore(nvs);
+ ddprod::SealedRecords records(rawStore,ddprod::espSealedCrypto(Slot,true),true);
+ ddprod::SealedLinkStore linkStore(records);
+ #ifdef DOTDOCK_PROTECTED_DASHBOARD
+ constexpr bool dashboardEnabled=true;
+#else
+ constexpr bool dashboardEnabled=false;
+#endif
+ std::string selectedOrigin(Origin);
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+ ddprod::OriginStore originStore(records,linkStore,ddprod::espCrypto());
+ // Missing legacy origin is migrated only with matching sealed link hash;
+ // an unlinked generic build may boot with no selected origin.
+ if(!originStore.resolve(Origin,selectedOrigin)){printf("DotDock account Site integrity check failed; link disabled\n");nvs_close(nvs);vTaskDelete(nullptr);return;}
+ const std::string_view approvedOrigin(selectedOrigin);
+#else
+ const std::string_view approvedOrigin=ProtectedWorkOrigin;
+#endif
+ // In opt-in generic mode the only approved destination is the exact locally
+ // confirmed Site. The independently owner-scoped backend still has to attest
+ // hardware, grant each data scope, and arm voice; selection grants nothing.
+ ddprod::NativeRuntime runtime(linkStore,selectedOrigin,[&app]{return trustedNow(app);},approvedOrigin,dashboardEnabled);
+ linked(app,runtime.restore());auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false;uint64_t nextPlayback=0;
+ std::string pending;
+ if(runtime.nativeAudioEnabled()){
+  captureResults=xQueueCreate(1,sizeof(CapturePacket*));
+  if(captureResults&&xTaskCreate(captureWorker,"dd_capture",6144,&app,5,&captureTask)!=pdPASS){vQueueDelete(captureResults);captureResults=nullptr;captureTask=nullptr;}
+ }
+ app.ui()->run_blocking([&app,&runtime,&selectedOrigin]{if(auto* h=panel(app))h->dotdock_panel().set_durable_pairing([&app](Action a,unsigned g){
+  if(a==Action::UnlinkConfirmed){unlinkRequested.store(true);nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);return;}
+  if(a==Action::Begin)current.store(g);
+  if(a==Action::Cancel&&current.load()==g)current.store(0);
+  Command c{a,g};if(xQueueSend(queue,&c,0)!=pdTRUE&&a!=Action::Cancel){if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(Voice::Unavailable);}
+ },selectedOrigin);
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+ if(originQueue)if(auto* h=panel(app))h->dotdock_panel().set_durable_site_selector([](std::string origin){
+  if(!ddprod::ownerGatewayOrigin(origin)||origin.size()>160)return false;
+  OriginCommand c;std::copy(origin.begin(),origin.end(),c.origin.begin());return xQueueSend(originQueue,&c,0)==pdTRUE;
+ });
+#endif
+ if(runtime.nativeAudioEnabled()&&captureTask)if(auto* h=panel(app))h->dotdock_panel().set_native_audio_gesture(audioGesture);
+ if(auto* h=panel(app))h->dotdock_panel().set_software_update([]{
+  const auto status=ota_snapshot();
+  return Home::SoftwareUpdateStatus{
+     .configured=status.configured,
+     .busy=status.state==OtaState::Checking||status.state==OtaState::Downloading||status.state==OtaState::Verifying,
+     .available=status.can_install,
+     .restarting=status.state==OtaState::Restarting,
+     .checking=status.checking,.auto_enabled=status.auto_enabled,.auto_saving=status.auto_saving,.banner=status.banner,.pref_error=status.pref_error,
+     .percent=status.percent,.version=status.version,.message=status.message};
+ },[](Home::SoftwareUpdateAction action){
+    if(action==Home::SoftwareUpdateAction::Cancel)return ota_cancel();
+    if(action==Home::SoftwareUpdateAction::AutoOn)return ota_set_auto(true);
+    if(action==Home::SoftwareUpdateAction::AutoOff)return ota_set_auto(false);
+    return ota_request(action==Home::SoftwareUpdateAction::Install);
+ });
+ });
+ bool unlinking=runtime.unlinkPending();
+ if(unlinking)unlinkUi(app,Home::UnlinkUi::Pending);
+ for(;;){
+  if(unlinkRequested.exchange(false)){
+   ota_interrupt_check();
+   nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
+   for(volatile char& ch:pending){ch=0;}pending.clear();rendered=painted=false;nextPlayback=0;
+   unlinking=true;
+   unlinkUi(app,runtime.beginUnlink()?Home::UnlinkUi::Pending:Home::UnlinkUi::Failed);
+  }
+  Command c{};
+  while(xQueueReceive(queue,&c,0)==pdTRUE){
+   if(unlinking||runtime.unlinkPending()||runtime.unlinkWriteFailed())continue;
+   if(c.action==Action::Begin&&current.load()==c.generation){
+    ota_interrupt_check();generation=c.generation;if(trustedNow(app)&&runtime.startEnrollment()){seen=runtime.enrollmentStep();update(app,generation,Ui::Offer,runtime.offer());}else update(app,generation,Ui::Failed);
+   }else if(c.action==Action::CompareConfirmed&&generation==c.generation&&current.load()==generation){
+    if(!runtime.compare(runtime.compareCode()))update(app,generation,Ui::Failed);
+    seen=runtime.enrollmentStep();
+   }else if(c.action==Action::Cancel&&generation==c.generation){runtime.cancelEnrollment();seen=runtime.enrollmentStep();}
+   else if(c.action==Action::Sample&&runtime.isLinked()&&!runtime.nativeAudioEnabled()){
+    const bool was=runtime.waitingVoice(),ok=was||runtime.pushToTalk();
+    if(!was){rendered=false;pending.clear();}
+    voice(app,ok?Voice::WaitingPhone:Voice::Unavailable);
+   }
+  }
+  if(!securePanelReady()){nativeReady.store(false);captureState.store(3);linked(app,false);break;}
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+  OriginCommand selected{};
+  if(originQueue&&xQueueReceive(originQueue,&selected,0)==pdTRUE){
+   const std::string_view proposed(selected.origin.data());
+   // UI confirmation is not sufficient: storage absence and idle enrollment
+   // are rechecked on the sole runtime owning worker, before durable commit.
+   const bool saved=!unlinkRequested.load()&&!unlinking&&runtime.canChangeOrigin()&&originStore.select(proposed);
+   app.ui()->run_blocking([&app,saved]{if(auto* h=panel(app))h->dotdock_panel().set_durable_site_save_result(saved);});
+   if(saved){ota_interrupt_check();nativeReady.store(false);app.flush_storage();vTaskDelay(pdMS_TO_TICKS(900));esp_restart();}
+  }
+#endif
+  // Pending unlink is persisted before the network call. Drain and wipe
+  // any captured microphone buffer. Never fetch/send normal account data.
+  if(unlinking||runtime.unlinkPending()||runtime.unlinkWriteFailed()){
+   nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
+   CapturePacket* p=nullptr;if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){if(p->data.ok())ddmail::wipe(p->data.span());delete p;captureInFlight.store(false);}
+   if(runtime.unlinkPending()&&trustedNow(app)){
+    std::string unused;runtime.tick(unused);for(volatile char& ch:unused)ch=0;
+    if(!runtime.unlinkPending()){unlinking=false;seen=runtime.enrollmentStep();linked(app,false);unlinkUi(app,Home::UnlinkUi::None);}
+   }
+   vTaskDelay(pdMS_TO_TICKS(250));continue;
+  }
+  const bool otaIdle=!unlinkRequested.load()&&!runtime.unlinkPending()&&!runtime.unlinkWriteFailed()&&!runtime.waitingVoice()&&
+      (!runtime.nativeAudioEnabled()||!captureInFlight.load())&&
+      (seen==ddprod::EnrollmentStep::Idle||seen==ddprod::EnrollmentStep::Active||seen==ddprod::EnrollmentStep::Failed);
+  if(!otaIdle)ota_interrupt_check();
+  ota_tick(app,otaIdle);
+  if(ota_pending()&&otaIdle){
+   // Prevent new native capture before running the exclusive outbound
+   // update. A race with a pressed Talk button defers the update.
+   bool idle=false;
+   {std::lock_guard lock(gestureGate);nativeReady.store(false);idle=!captureInFlight.load();}
+   if(idle){ota_service(app);continue;}
+  }
+
+  if(!trustedNow(app)){nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
+   CapturePacket* p=nullptr;if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){if(p->data.ok())ddmail::wipe(p->data.span());delete p;captureInFlight.store(false);}
+   vTaskDelay(pdMS_TO_TICKS(250));continue;}
+  if(runtime.nativeAudioEnabled()){
+   CapturePacket* p=nullptr;
+   if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){
+    nativeReady.store(false);captureInFlight.store(false);
+    auto data=std::move(p->data);delete p;painted=false;rendered=false;pending.clear();nextPlayback=0;
+    if(data.ok()&&!unlinkRequested.load()){const bool sent=runtime.submitNativeAudio(data.span());ddmail::wipe(data.span());voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
+    else {if(data.ok())ddmail::wipe(data.span());voice(app,Voice::Unavailable);}
+   }
+   nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));
+  }
+  if(!runtime.nativeAudioEnabled()&&!pending.empty()&&runtime.waitingVoice()&&render(app,runtime,pending,true)){
+   rendered=runtime.renderedVoice();if(rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
+  }
+  const bool before=runtime.waitingVoice();std::string view;const bool got=runtime.tick(view);const auto step=runtime.enrollmentStep();
+  if(runtime.takeStatusDenied())(void)app.ui()->post([&app]{if(auto* h=panel(app))h->dotdock_panel().set_status_link(false);});
+  if(step!=seen){
+   if(step==ddprod::EnrollmentStep::Compare)update(app,generation,Ui::Compare,std::string(runtime.compareCode()));
+   else if(step==ddprod::EnrollmentStep::Active){linked(app,true);update(app,generation,Ui::Active);}
+   else if(step==ddprod::EnrollmentStep::Failed)update(app,generation,Ui::Failed);
+   seen=step;
+  }
+  if(!before&&runtime.waitingVoice()){rendered=false;painted=false;voice(app,runtime.nativeAudioEnabled()?Voice::WaitingNative:Voice::WaitingPhone);}
+  if(before&&!runtime.waitingVoice()){painted=false;voice(app,rendered?Voice::Idle:Voice::TimedOut);for(volatile char& ch:pending)ch=0;pending.clear();}
+  if(unlinkRequested.load()){for(volatile char& ch:view)ch=0;view.clear();continue;}
+  if(got){
+   if(runtime.waitingVoice()){
+    pending=std::move(view);
+    if(render(app,runtime,pending,true)){
+      if(runtime.nativeAudioEnabled())painted=true;
+      else rendered=runtime.renderedVoice();
+      if(painted||rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
+    }
+   }else{(void)render(app,runtime,view,false);for(volatile char& ch:view)ch=0;}
+  }
+  if(runtime.nativeAudioEnabled()&&runtime.waitingVoice()&&!rendered){
+   if(!painted&&!pending.empty()&&render(app,runtime,pending,true)){painted=true;for(volatile char& ch:pending)ch=0;pending.clear();}
+   const auto now=trustedNow(app);
+   if(painted&&now>=nextPlayback){nextPlayback=now+2000;std::vector<uint8_t> raw;
+    if(runtime.fetchNativePlayback(raw)){if(!unlinkRequested.load()&&play(app,raw))rendered=runtime.renderedVoice();else ddmail::wipe(raw);}
+   }
+  }
+  vTaskDelay(pdMS_TO_TICKS(runtime.nativeAudioEnabled()?25:150));
+ }
+ nvs_close(nvs);vTaskDelete(nullptr);
+}
+}
+void start_durable(wisp::app::App& app){
+ if(!app.ui()||!app.shell())return;
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+ if(std::string_view(Origin).size()&&!ddprod::ownerGatewayOrigin(Origin))return;
+#else
+ if(!ddprod::siteOrigin(Origin))return;
+#endif
+ if(!securePanelReady()){printf("DotDock secure boot/root/storage not commissioned; private link unavailable\n");return;}
+ queue=xQueueCreate(6,sizeof(Command));if(!queue)return;
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+ originQueue=xQueueCreate(1,sizeof(OriginCommand));if(!originQueue){vQueueDelete(queue);queue=nullptr;return;}
+#endif
+ if(xTaskCreate(run,"dd_durable",16384,&app,4,nullptr)!=pdPASS){vQueueDelete(queue);queue=nullptr;
+#ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
+  vQueueDelete(originQueue);originQueue=nullptr;
+#endif
+ }
+}
+}

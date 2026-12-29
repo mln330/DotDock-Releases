@@ -1,0 +1,47 @@
+{
+  "version": 2,
+  "view_id": "sample-workshop-rich",
+  "title": "Workshop status",
+  "nodes": [
+    {
+      "type": "hero",
+      "icon": "material",
+      "label": "PLA in spool",
+      "value": "380 g",
+      "detail": "Blue PLA / 76% remaining"
+    },
+    {
+      "type": "rows",
+      "children": [
+        {
+          "type": "row",
+          "icon": "queue",
+          "label": "Print queue",
+          "primary": "3 jobs",
+          "secondary": "Next"
+        },
+        {
+          "type": "row",
+          "icon": "clock",
+          "label": "Print ETA",
+          "primary": "52m",
+          "secondary": "Today"
+        },
+        {
+          "type": "row",
+          "icon": "check",
+          "label": "Bed check",
+          "primary": "OK",
+          "secondary": "Ready"
+        },
+        {
+          "type": "row",
+          "icon": "power",
+          "label": "Power",
+          "primary": "68 W",
+          "secondary": "Active"
+        }
+      ]
+    }
+  ]
+}

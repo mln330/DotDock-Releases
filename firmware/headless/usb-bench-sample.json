@@ -1,0 +1,1 @@
+{"version":2,"view_id":"sample-usb-workshop","title":"SAMPLE: USB bench","nodes":[{"type":"hero","icon":"material","label":"Example PLA","value":"380 g","detail":"Fixed public sample"},{"type":"rows","children":[{"type":"row","icon":"check","label":"Bed check","primary":"OK","secondary":"Demo"}]}]}

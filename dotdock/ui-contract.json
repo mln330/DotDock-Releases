@@ -1,0 +1,237 @@
+{
+  "version": 1,
+  "product": "DotDock Day 1",
+  "display": {
+    "width": 320,
+    "height": 480,
+    "orientation": "native_portrait",
+    "panel": "lcd"
+  },
+  "truth": {
+    "screenshots": "Actual native LVGL rendered framebuffer from compiled wisp_sim; not design mocks",
+    "browser_port": "No WebAssembly build exists yet. A browser implementation consuming this contract is a synthetic behavioral prototype, not ESP32 emulation.",
+    "live_dot": false,
+    "pairing": false,
+    "speech_capture": false,
+    "private_data": false,
+    "native_sources": [
+      "components/wisp_shell/src/dotdock_home.cpp",
+      "components/wisp_shell/src/dotdock.cpp",
+      "components/wisp_shell/src/conversation.cpp",
+      "components/wisp_shell/src/home.cpp",
+      "simulator/main.cpp"
+    ]
+  },
+  "palette": {
+    "background": "#101C2A",
+    "text": "#EAF4FF",
+    "dim": "#9BB4C8",
+    "status": "#8BD6CD",
+    "demo_warning": "#F4CB79",
+    "button": "#286B73"
+  },
+  "typography": {
+    "native": "wisp::ui::default_font(), inherited 16px body/CJK bitmap glyph font",
+    "browser_fallback": "16px system sans-serif; approximate glyph metrics, not native rendering"
+  },
+  "layout": {
+    "title": {
+      "x": 16,
+      "y": 22,
+      "width": 288,
+      "text": "DotDock"
+    },
+    "clock": {
+      "x": 16,
+      "y": 56,
+      "width": 288
+    },
+    "mode": {
+      "x": 16,
+      "y": 86,
+      "width": 288
+    },
+    "status": {
+      "x": 16,
+      "y": 124,
+      "width": 288
+    },
+    "card": {
+      "x": 16,
+      "y": 166,
+      "width": 288,
+      "height": 160,
+      "render": "plain wrapped text; never HTML, links, markdown, Lua"
+    },
+    "primary_button": {
+      "x": 16,
+      "y": 342,
+      "width": 288,
+      "height": 52
+    },
+    "footer": {
+      "x": 16,
+      "y": 412,
+      "width": 288,
+      "text": "Swipe: local apps / settings\nHold-to-talk: pairing required"
+    }
+  },
+  "modes": {
+    "production": "Dot not paired; disabled button; clock not synchronized; no network or capture",
+    "synthetic": "SYNTHETIC DEMO / no real Dot; fixed fixture UTC clock plus uptime; no network"
+  },
+  "states": {
+    "unpaired": {
+      "status": "Dot not paired",
+      "button": "Pairing required",
+      "enabled": false,
+      "screenshot": "dotdock-unpaired.png"
+    },
+    "idle": {
+      "status": "Connected / no update",
+      "button": "Preview today brief",
+      "enabled": true,
+      "screenshot": "dotdock-idle.png"
+    },
+    "confirm": {
+      "status": "Confirm request on device",
+      "button": "Confirm synthetic request",
+      "enabled": true,
+      "screenshot": "dotdock-confirm.png"
+    },
+    "sending": {
+      "status": "Sending request",
+      "native_demo": "not shown separately; immediate synthetic acceptance"
+    },
+    "queued": {
+      "status": "Accepted / waiting for Dot",
+      "button": "Waiting for reply",
+      "enabled": false,
+      "screenshot": "dotdock-queued.png"
+    },
+    "ready_private": {
+      "status": "Response ready",
+      "button": "Reveal private reply",
+      "enabled": true,
+      "private_content": "hidden",
+      "screenshot": "dotdock-ready-hidden.png"
+    },
+    "ready_revealed": {
+      "status": "Response ready",
+      "button": "Reveal private reply",
+      "enabled": true,
+      "screenshot": "dotdock-reply.png"
+    },
+    "approval": {
+      "status": "Open ChatGPT on phone",
+      "verified": "unit-tested Session only; no native UI fixture action"
+    },
+    "failed": {
+      "status": "Connection failed / retry manually",
+      "verified": "unit-tested Session only"
+    },
+    "expired": {
+      "status": "Update expired",
+      "verified": "unit-tested Session only"
+    }
+  },
+  "interactions": [
+    {
+      "at": "primary_button",
+      "from": "idle",
+      "event": "tap",
+      "to": "confirm",
+      "sends_network": false
+    },
+    {
+      "at": "primary_button",
+      "from": "confirm",
+      "event": "tap",
+      "to": "queued",
+      "sends_network": false,
+      "note": "Synthetic acceptance only; actual confirmed v1 body tested against offline relay Worker"
+    },
+    {
+      "from": "queued",
+      "event": "elapsed>=2s",
+      "to": "ready_private",
+      "note": "Synthetic fixture delivery; no fake processing/streaming"
+    },
+    {
+      "at": "primary_button",
+      "from": "ready_private",
+      "event": "tap",
+      "to": "ready_revealed"
+    },
+    {
+      "from": "ready_revealed",
+      "event": "elapsed>=30s since reveal",
+      "to": "ready_private"
+    },
+    {
+      "from": "ready_private",
+      "event": "elapsed>=120s since fixture response",
+      "to": "expired"
+    },
+    {
+      "from": "home",
+      "event": "swipe",
+      "coordinates": [
+        60,
+        250,
+        260,
+        250
+      ],
+      "to": "settings",
+      "screenshot": "dotdock-settings.png"
+    },
+    {
+      "from": "home",
+      "event": "swipe",
+      "coordinates": [
+        260,
+        250,
+        60,
+        250
+      ],
+      "to": "local_apps",
+      "screenshot": "dotdock-apps.png"
+    },
+    {
+      "from": "home",
+      "event": "hold_to_talk",
+      "effect": "disabled until real secure pairing and voice routing exist"
+    },
+    {
+      "event": "reboot",
+      "to": "unpaired",
+      "effect": "Empty session; no private card restoration"
+    }
+  ],
+  "not_implemented": [
+    "dedicated Updates page",
+    "live push-to-talk to Dot",
+    "signed persistent pairing",
+    "durable cursor/card recovery",
+    "real relay polling worker",
+    "WebAssembly build"
+  ],
+  "browser_security": [
+    "synthetic fixtures only",
+    "no account/session/OAuth/Site/device credentials",
+    "no account sign-in or personal data",
+    "no real pairing or external callbacks",
+    "do not call the visual prototype ESP32 emulation"
+  ],
+  "wasm_assessment": {
+    "emscripten_available": false,
+    "existing_host_dependencies": [
+      "SDL2",
+      "libcurl",
+      "zlib",
+      "POSIX filesystem/threads",
+      "local admin HTTP server"
+    ],
+    "reuse_path": "A focused LVGL renderer harness can be compiled with Emscripten/SDL2 after replacing network/filesystem/audio/task ports; existing full simulator is not a drop-in browser build. Exact PNG-state playback can reuse current real renderer captures now."
+  }
+}

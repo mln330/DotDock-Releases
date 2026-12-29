@@ -1,0 +1,118 @@
+# Structure follows boards/waveshare_esp32_s3_touch_amoled_1_75c/board_devices.yaml
+# (itself adapted from ESP-Claw, Apache-2.0, Copyright Espressif Systems --
+# see docs/references.md). Pins/chips from LCDwiki's pin table
+# (https://www.lcdwiki.com/zh/3.5inch_ESP32-S3_Display) and xiaozhi-esp32's
+# main/boards/lcdwiki-es3c35p (MIT). This board has no IMU, PMU or RTC.
+# The ST77922 touch is brought up by board.cpp, not bmgr (see the end).
+version: 1.0.0
+# Devices Configuration for LCDwiki ES3C35P
+
+devices:
+  # One ES8311 does both playback and capture. It is declared as two bmgr
+  # codec devices on the same I2C address: esp_codec_dev 2.0 reference-
+  # counts the control interface (audio_codec_ctrl_ref), so the second
+  # instance reuses the opened chip instead of re-initialising it, and
+  # each instance enables only its own path (es8311_adc_enable /
+  # es8311_dac_enable). This mirrors the 1.75C's audio_dac/audio_adc
+  # split, so board.cpp wraps them exactly the same way.
+  - name: audio_dac
+    chip: es8311
+    type: audio_codec
+    version: default
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+    peripherals:
+      - pa_name: gpio_pa_control
+        active_level: 0
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 400000
+
+  # ES8311 ADC: the on-board analog MEMS mic (LMA2718B381 per xiaozhi's
+  # README). EspAudioIn opens it as 2 slots and downmixes to mono.
+  - name: audio_adc
+    chip: es8311
+    type: audio_codec
+    version: default
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 400000
+
+  # MicroSD slot, 4-bit SDIO (LCDwiki: CLK IO5, CMD IO4, D0-D3 IO6/7/2/3).
+  - name: fs_sdcard
+    type: fs_fat
+    sub_type: sdmmc
+    version: default
+    config:
+      mount_point: "/sd"
+      vfs_config:
+        format_if_mount_failed: false
+        max_files: 5
+      sub_config:
+        bus_width: 4
+        pins:
+          clk: 5
+          cmd: 4
+          d0: 6
+          d1: 7
+          d2: 2
+          d3: 3
+
+  # 3.5-inch 320x480 IPS LCD, ST77922 (TDDI: display + touch in one chip)
+  # over QSPI. Native portrait; the ST77922 cannot swap X/Y (xiaozhi's
+  # README), so no rotation. 80 MHz pixel clock as in xiaozhi. The panel
+  # reset is tied to the ESP32-S3's EN, so no reset GPIO. xiaozhi sends
+  # with LVGL swap_bytes=1, i.e. big-endian RGB565, and BGR order. The
+  # init table lives in setup_device.c.
+  - name: display_lcd
+    chip: st77922
+    type: display_lcd
+    sub_type: spi
+    version: default
+    dependencies:
+      espressif/esp_lcd_st77922: "2.1.1"
+    config:
+      x_max: 320
+      y_max: 480
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      io_spi_config:
+        cs_gpio_num: 10
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 80000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        bits_per_pixel: 16
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        vendor_config: NULL
+    peripherals:
+      - name: spi_display
+
+  # The ST77922's touch half (I2C 7-bit 0x55, 16-bit registers) is NOT a
+  # bmgr device: bmgr's lcd_touch/i2c does an address-only probe of 0x55
+  # before any driver code (so before the touch reset on GPIO48 is ever
+  # pulsed), and on the device that probe failed ("No LCD touch found on
+  # I2C bus"). board.cpp brings it up
+  # itself after esp_board_manager_init(), in xiaozhi's order: panel init,
+  # touch reset, then register reads.

@@ -1,0 +1,280 @@
+diff --git a/components/wisp_shell/src/dotdock_scene.cpp b/components/wisp_shell/src/dotdock_scene.cpp
+--- a/components/wisp_shell/src/dotdock_scene.cpp
++++ b/components/wisp_shell/src/dotdock_scene.cpp
+@@ -346,8 +346,15 @@
+ }  // namespace
+ Result<Value> validate_scene(std::string_view json) {
+     if (json.size() > 8192) return Result<Value>::err(ErrorCode::QuotaExceeded, "scene too large");
++    if (!calc_unique_json_keys(json)) return Result<Value>::err(ErrorCode::InvalidArgument,"duplicate or invalid JSON member");
+     auto v = from_json(json, 14);
+     if (!v) return Result<Value>::err(ErrorCode::InvalidArgument, "invalid scene JSON");
++    if (num(v.value(), "version") == 3) {
++        CalcModel candidate;
++        if (!candidate.load(v.value()))
++            return Result<Value>::err(ErrorCode::InvalidArgument,"invalid local calculator ViewSpec");
++        return v;
++    }
+     if (!v.value().find("nodes"))
+         return Result<Value>::err(ErrorCode::InvalidArgument, "ViewSpec nodes required");
+     if (v.value().find("nodes")) {
+@@ -384,9 +391,13 @@
+     auto v = validate_scene(json);
+     if (!v) {
+         spec_ = Value{};
++        calc_.clear();
+         detach();
+         return Result<void>::err(v.error().code, v.error().message);
+     }
++    if (num(v.value(), "version") == 3) {
++        if (!calc_.load(v.value())) { spec_ = Value{}; calc_.clear(); detach(); return Result<void>::err(ErrorCode::InvalidArgument,"invalid local app"); }
++    } else calc_.clear();
+     spec_ = std::move(v.value());
+     checked_.clear();
+     labels_.clear();
+@@ -395,6 +406,8 @@
+ void SceneView::render(lv_obj_t* parent) {
+     detach();
+     binding_count_ = 0;
++    calc_binding_count_=0;
++    if (calc_.active()) { calc_render(parent); return; }
+     if (auto* r = spec_.find("root"))
+         node(parent, *r);
+     else
+@@ -425,6 +438,36 @@
+ void SceneView::clicked(lv_event_t* e) {
+     auto* b = static_cast<Binding*>(lv_event_get_user_data(e));
+     b->owner->toggle(b->target);
++}
++void SceneView::calc_clicked(lv_event_t* e) {
++    auto* b=static_cast<CalcBinding*>(lv_event_get_user_data(e));
++    if(b->owner->calc_.adjust(b->key,b->direction))b->owner->calc_refresh();
++}
++void SceneView::calc_refresh(){
++    for(auto& [key,label]:calc_labels_){auto v=calc_.formatted(key);if(calc_buttons_.contains(key))lv_obj_set_style_text_font(label,v.size()>8?ui::default_font():&lv_font_montserrat_24,0);lv_label_set_text(label,v.c_str());}
++    for(auto& [key,b]:calc_buttons_){
++        if(calc_.can_adjust(key,-1))lv_obj_remove_state(b.minus,LV_STATE_DISABLED);else lv_obj_add_state(b.minus,LV_STATE_DISABLED);
++        if(calc_.can_adjust(key,1))lv_obj_remove_state(b.plus,LV_STATE_DISABLED);else lv_obj_add_state(b.plus,LV_STATE_DISABLED);
++    }
++}
++void SceneView::calc_render(lv_obj_t* parent){
++    auto* root=container(parent);lv_obj_set_style_pad_row(root,8,0);
++    for(const auto& n:calc_.spec().find("nodes")->as_list()){
++        auto kind=str(n,"type"),key=str(n,"key");
++        if(kind=="heading"||kind=="text"){text(root,str(n,"text"),kind=="heading",kind=="heading"?0xF1F3EF:0xA2B4B3);continue;}
++        auto* card=container(root,true);lv_obj_set_style_pad_all(card,6,0);lv_obj_set_style_pad_row(card,2,0);
++        text(card,str(n,"label"),false,0xA2B4B3);
++        if(kind=="input"){
++            auto* row=container(card);lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW);lv_obj_set_style_pad_column(row,8,0);
++            lv_obj_set_flex_align(row,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);
++            auto make_button=[&](int d){auto* b=lv_button_create(row);lv_obj_set_size(b,60,52);lv_obj_set_style_radius(b,10,0);lv_obj_set_style_bg_color(b,lv_color_hex(0x314441),0);auto* l=lv_label_create(b);lv_label_set_text(l,d<0?"-":"+");lv_obj_set_style_text_font(l,&lv_font_montserrat_24,0);lv_obj_center(l);auto& bind=calc_bindings_[calc_binding_count_++];bind={this,key,d};lv_obj_add_event_cb(b,calc_clicked,LV_EVENT_CLICKED,&bind);return b;};
++            auto* minus=make_button(-1);auto* value=lv_label_create(row);lv_obj_set_flex_grow(value,1);lv_obj_set_style_text_font(value,&lv_font_montserrat_24,0);lv_obj_set_style_text_align(value,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_text_color(value,lv_color_hex(0xF1F3EF),0);lv_label_set_long_mode(value,LV_LABEL_LONG_DOT);lv_obj_set_height(value,30);
++            auto* plus=make_button(1);calc_buttons_[key]={minus,plus};calc_labels_[key]=value;
++        }else if(kind=="formula"){
++            auto* val=text(card,calc_.formatted(key),true,0x73BDB1);lv_obj_set_style_text_font(val,&lv_font_montserrat_32,0);calc_labels_[key]=val;
++        }
++    }
++    calc_refresh();
+ }
+ void SceneView::node(lv_obj_t* parent, const Value& v, bool half) {
+     const auto type = str(v, "type"), name = str(v, "id");
+diff --git a/components/wisp_shell/include/wisp/shell/dotdock_scene.hpp b/components/wisp_shell/include/wisp/shell/dotdock_scene.hpp
+--- a/components/wisp_shell/include/wisp/shell/dotdock_scene.hpp
++++ b/components/wisp_shell/include/wisp/shell/dotdock_scene.hpp
+@@ -6,6 +6,7 @@
+ #include "lvgl.h"
+ #include "wisp/base/result.hpp"
+ #include "wisp/base/value.hpp"
++#include "wisp/shell/dotdock_calc.hpp"
+ namespace wisp::shell::dotdock {
+ // Declarative Scene v1. Data and local presentation only: no host/device capabilities.
+ Result<Value> validate_scene(std::string_view json);
+@@ -16,6 +17,8 @@
+     void detach() {
+         labels_.clear();
+         details_.clear();
++        calc_labels_.clear();
++        calc_buttons_.clear();
+     }
+     bool toggle(std::string_view target);
+     bool checked(std::string_view target) const;
+@@ -23,11 +26,21 @@
+ 
+ private:
+     static void clicked(lv_event_t* e);
++    static void calc_clicked(lv_event_t* e);
++    void calc_render(lv_obj_t* parent);
++    void calc_refresh();
+     void node(lv_obj_t* parent, const Value& spec, bool half = false);
+     struct Binding {
+         SceneView* owner = nullptr;
+         std::string target;
+     };
++    struct CalcBinding {SceneView* owner=nullptr;std::string key;int direction=0;};
++    struct CalcButtons {lv_obj_t* minus=nullptr;lv_obj_t* plus=nullptr;};
++    CalcModel calc_;
++    std::array<CalcBinding,8> calc_bindings_{};
++    unsigned calc_binding_count_=0;
++    std::map<std::string,lv_obj_t*> calc_labels_;
++    std::map<std::string,CalcButtons> calc_buttons_;
+     Value spec_;
+     std::array<Binding, 32> bindings_{};
+     unsigned binding_count_ = 0;
+diff --git a/components/wisp_shell/src/dotdock_calc.cpp b/components/wisp_shell/src/dotdock_calc.cpp
+new file mode 100644
+--- /dev/null
++++ b/components/wisp_shell/src/dotdock_calc.cpp
+@@ -0,0 +1,84 @@
++#include "wisp/shell/dotdock_calc.hpp"
++#include "wisp/base/json.hpp"
++#include <algorithm>
++#include <array>
++#include <cmath>
++#include <cstdio>
++#include <set>
++#include <vector>
++namespace wisp::shell::dotdock {
++namespace {
++constexpr int64_t max_milli=1000000000LL;
++constexpr double max_value=1000000.0;
++const Value* get(const Value& v,std::string_view k){return v.find(k);}
++std::string str(const Value& v,std::string_view k){auto* p=get(v,k);return p&&p->type()==Value::Type::String?p->as_string():std::string{};}
++bool integer(const Value& v,std::string_view k,int64_t& out){auto* p=get(v,k);if(!p||p->type()!=Value::Type::Int)return false;out=p->as_int();return true;}
++bool exact(const Value& v,std::initializer_list<std::string_view> keys){if(v.type()!=Value::Type::Map||v.as_map().size()!=keys.size())return false;for(auto k:keys)if(!get(v,k))return false;return true;}
++bool key_ok(std::string_view s,size_t limit=24){return!s.empty()&&s.size()<=limit&&std::all_of(s.begin(),s.end(),[](unsigned char c){return(c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-';});}
++bool text_ok(std::string_view s,size_t limit,bool empty=false){if((s.empty()&&!empty)||s.size()>limit||s.find_first_of("<>@")!=s.npos||s.find("://")!=s.npos)return false;std::string lower;for(unsigned char c:s){if(c<32||c>126)return false;lower+=static_cast<char>(c>='A'&&c<='Z'?c+32:c);}return lower.find("javascript:")==lower.npos&&lower.find("data:")==lower.npos&&lower.find("file:")==lower.npos&&lower.find("mailto:")==lower.npos&&lower.find("www.")==lower.npos;}
++bool within(int64_t n){return n>=-max_milli&&n<=max_milli;}
++struct Range{double lo,hi;};
++bool finite(Range r){return std::isfinite(r.lo)&&std::isfinite(r.hi)&&r.lo<=r.hi&&r.lo>=-max_value&&r.hi<=max_value;}
++using Ranges=std::map<std::string,Range>;
++// RPN whitelist with conservative interval validation. No formula recursion, references only input fields.
++bool evaluate(const Value& v,const Ranges& inputs,Range& result){
++ if(v.type()!=Value::Type::List||v.as_list().empty()||v.as_list().size()>15)return false;
++ std::array<Range,8> stack{};size_t n=0,ops=0;
++ auto push=[&](Range r){if(n==stack.size()||!finite(r))return false;stack[n++]=r;return true;};
++ for(auto& token:v.as_list()){
++  if(exact(token,{"ref"})){auto i=inputs.find(str(token,"ref"));if(i==inputs.end()||!push(i->second))return false;continue;}
++  if(exact(token,{"const_milli"})){int64_t x;if(!integer(token,"const_milli",x)||!within(x)||!push({x/1000.0,x/1000.0}))return false;continue;}
++  if(token.type()!=Value::Type::String||n<2||++ops>7)return false;
++  auto op=token.as_string();auto b=stack[--n],a=stack[--n];Range r{};
++  if(op=="add")r={a.lo+b.lo,a.hi+b.hi};else if(op=="sub")r={a.lo-b.hi,a.hi-b.lo};
++  else if(op=="mul"||op=="div"){
++   if(op=="div"&&b.lo<=0&&b.hi>=0)return false; // all permitted future values must avoid zero division
++   std::array<double,4> q=op=="mul"?std::array<double,4>{a.lo*b.lo,a.lo*b.hi,a.hi*b.lo,a.hi*b.hi}:std::array<double,4>{a.lo/b.lo,a.lo/b.hi,a.hi/b.lo,a.hi/b.hi};
++   auto p=std::minmax_element(q.begin(),q.end());r={*p.first,*p.second};
++  }else return false;
++  if(!push(r))return false;
++ }
++ if(n!=1||ops==0)return false;
++ result=stack[0];return true;
++}
++std::string format(double x,int decimals,const std::string& unit){char b[40];if(std::abs(x)<0.5*std::pow(10.0,-decimals))x=0;std::snprintf(b,sizeof(b),"%.*f",decimals,x);return std::string(b)+(unit.empty()?"":" "+unit);}
++// Deliberately strict duplicate-key scan for v3. Fixed ASCII field names, no escaped member names.
++struct Scanner{
++ std::string_view s;size_t i=0;
++ void ws(){while(i<s.size()&&(s[i]==' '||s[i]=='\r'||s[i]=='\n'||s[i]=='\t'))++i;}
++ bool take(char c){ws();if(i>=s.size()||s[i]!=c)return false;++i;return true;}
++ bool quoted(std::string* key=nullptr){if(!take('"'))return false;size_t start=i;while(i<s.size()){char c=s[i++];if(c=='"'){if(key){auto raw=s.substr(start-1,i-start+1);if(raw.find("\\u0000")!=raw.npos)return false;auto decoded=from_json(raw,2);if(!decoded||decoded.value().type()!=Value::Type::String)return false;*key=decoded.value().as_string();if(std::any_of(key->begin(),key->end(),[](unsigned char b){return b<32||b==127;}))return false;}return true;}if(c=='\\'){if(i>=s.size())return false;++i;}}return false;}
++ bool value(int depth){if(depth>14)return false;ws();if(i>=s.size())return false;char c=s[i];if(c=='"')return quoted();if(c=='{'){++i;std::set<std::string> keys;ws();if(take('}'))return true;do{std::string k;if(!quoted(&k)||!keys.insert(k).second||!take(':')||!value(depth+1))return false;if(take('}'))return true;}while(take(','));return false;}if(c=='['){++i;if(take(']'))return true;do{if(!value(depth+1))return false;if(take(']'))return true;}while(take(','));return false;}size_t start=i;while(i<s.size()&&s[i]!=','&&s[i]!=']'&&s[i]!='}'&&s[i]!=' '&&s[i]!='\r'&&s[i]!='\n'&&s[i]!='\t')++i;return i>start;}
++};
++Result<void> invalid(){return Result<void>::err(ErrorCode::InvalidArgument,"invalid local v3 app");}
++}
++bool calc_unique_json_keys(std::string_view s){Scanner scan{s};if(!scan.value(0))return false;scan.ws();return scan.i==s.size();}
++void CalcModel::clear(){id_.clear();spec_=Value{};inputs_.clear();formulas_.clear();}
++Result<void> CalcModel::load(const Value& spec){
++ int64_t version=0;if(!exact(spec,{"version","view_id","title","nodes"})||!integer(spec,"version",version)||version!=3||!key_ok(str(spec,"view_id"),48)||!text_ok(str(spec,"title"),40))return invalid();
++ auto* ns=get(spec,"nodes");if(!ns||ns->type()!=Value::Type::List||ns->as_list().empty()||ns->as_list().size()>8)return invalid();
++ std::map<std::string,Input> inputs;std::map<std::string,Formula> formulas;std::set<std::string> seen;Ranges ranges;
++ for(auto& n:ns->as_list()){
++  auto type=str(n,"type");if(type=="heading"||type=="text"){if(!exact(n,{"type","text"})||!text_ok(str(n,"text"),100))return invalid();continue;}
++  auto k=str(n,"key");int64_t decimals;if(!key_ok(k)||!seen.insert(k).second||!text_ok(str(n,"label"),28)||(!get(n,"unit")||get(n,"unit")->type()!=Value::Type::String||!text_ok(str(n,"unit"),10,true))||!integer(n,"decimals",decimals)||decimals<0||decimals>3)return invalid();
++  if(type=="input"){
++   int64_t lo,hi,step,initial;if(inputs.size()>=4||!exact(n,{"type","key","label","unit","decimals","min_milli","max_milli","step_milli","value_milli"})||!integer(n,"min_milli",lo)||!integer(n,"max_milli",hi)||!integer(n,"step_milli",step)||!integer(n,"value_milli",initial)||!within(lo)||!within(hi)||!within(step)||!within(initial)||lo>=hi||step<=0||initial<lo||initial>hi||(hi-lo)%step||(initial-lo)%step||(hi-lo)/step>1000)return invalid();
++   constexpr int scales[]={1000,100,10,1};auto scale=scales[decimals];if(lo%scale||hi%scale||step%scale||initial%scale)return invalid();
++   if(format(lo/1000.0,int(decimals),str(n,"unit")).size()>9||format(hi/1000.0,int(decimals),str(n,"unit")).size()>9)return invalid();
++   inputs.emplace(k,Input{lo,hi,step,initial,initial,int(decimals),str(n,"unit")});ranges.emplace(k,Range{lo/1000.0,hi/1000.0});
++  }else if(type=="formula"){
++   if(formulas.size()>=3||!exact(n,{"type","key","label","unit","decimals","tokens"})||!get(n,"tokens"))return invalid();
++   formulas.emplace(k,Formula{*get(n,"tokens"),int(decimals),str(n,"unit")});
++  }else return invalid();
++ }
++ if(inputs.empty()||formulas.empty())return invalid();
++ for(const auto& [k,f]:formulas){Range r;if(!evaluate(f.tokens,ranges,r)||format(r.lo,f.decimals,f.unit).size()>14||format(r.hi,f.decimals,f.unit).size()>14)return invalid();}
++ // Preserve only identical complete app definitions, not renamed labels or changed presentation.
++ const bool same=id_==str(spec,"view_id")&&spec_==spec;
++ if(same)for(auto& [k,i]:inputs)i.value=inputs_.at(k).value;
++ id_=str(spec,"view_id");spec_=spec;inputs_=std::move(inputs);formulas_=std::move(formulas);return Result<void>::ok();
++}
++bool CalcModel::can_adjust(std::string_view key,int d)const{auto i=inputs_.find(std::string(key));return i!=inputs_.end()&&(d==1||d==-1)&&i->second.value+d*i->second.step>=i->second.lo&&i->second.value+d*i->second.step<=i->second.hi;}
++bool CalcModel::adjust(std::string_view k,int d){if(!can_adjust(k,d))return false;auto& i=inputs_.at(std::string(k));i.value+=d*i.step;return true;}
++std::string CalcModel::formatted(std::string_view k)const{auto i=inputs_.find(std::string(k));if(i!=inputs_.end())return format(i->second.value/1000.0,i->second.decimals,i->second.unit);auto f=formulas_.find(std::string(k));if(f==formulas_.end())return "Unavailable";Ranges r;for(auto& [key,input]:inputs_)r.emplace(key,Range{input.value/1000.0,input.value/1000.0});Range value;if(!evaluate(f->second.tokens,r,value))return "Unavailable";return format(value.lo,f->second.decimals,f->second.unit);}
++}
+diff --git a/components/wisp_shell/include/wisp/shell/dotdock_calc.hpp b/components/wisp_shell/include/wisp/shell/dotdock_calc.hpp
+new file mode 100644
+--- /dev/null
++++ b/components/wisp_shell/include/wisp/shell/dotdock_calc.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++#include <cstdint>
++#include <map>
++#include <string>
++#include <string_view>
++#include <vector>
++#include "wisp/base/result.hpp"
++#include "wisp/base/value.hpp"
++namespace wisp::shell::dotdock {
++// Data-only v3 bounded calculator. No scripting, network, external state or callbacks.
++class CalcModel {
++public:
++    Result<void> load(const Value& spec);
++    void clear();
++    bool active() const {return !id_.empty();}
++    bool adjust(std::string_view key,int direction);
++    bool can_adjust(std::string_view key,int direction) const;
++    std::string formatted(std::string_view key) const;
++    const Value& spec() const{return spec_;}
++private:
++    struct Input {int64_t lo,hi,step,initial,value;int decimals;std::string unit;};
++    struct Formula {Value tokens;int decimals;std::string unit;};
++    std::string id_; Value spec_;std::map<std::string,Input> inputs_;std::map<std::string,Formula> formulas_;
++};
++// Raw input scanner rejects duplicate object member names, including decoded escaped aliases.
++bool calc_unique_json_keys(std::string_view json);
++}
+diff --git a/dotdock/VIEW-CONTRACT-V3.md b/dotdock/VIEW-CONTRACT-V3.md
+new file mode 100644
+--- /dev/null
++++ b/dotdock/VIEW-CONTRACT-V3.md
+@@ -0,0 +1,21 @@
++# ViewSpec v3 local interactive calculator (experimental)
++
++This bounded native C++/LVGL prototype is for **owner-private, local browser demonstration** only. No live Dot/relay publication, AppSpec installation, firmware route changes, user code, microphone, persistence or network access. Native `DotDockHome::show_view()` still rejects external views in non-synthetic firmware. Existing physical offline sample and v1/v2 display renderer are preserved; the candidate requires a full compatible relink before any future physical firmware release because SceneView's private layout changes. No production link or flash was performed.
++
++## Schema
++
++Exact envelope `{ "version":3,"view_id":"stable-app-id","title":"...","nodes":[...] }`. `view_id` 1–48 ASCII lowercase letters/digits/hyphen/underscore. 1–8 top-level nodes, 1–4 inputs, 1–3 formulas, optional `heading` or `text` nodes. Each input/formula `key` unique across both types, 1–24 same identifier grammar. No arbitrary nested layouts or styling in v3. Root JSON validated against 8 KiB max, duplicate decoded member names rejected before parsing on v1/v2/v3, including escaped aliases; valid single escaped member name accepted. Existing valid v1/v2 renderings unchanged.
++
++- Input exact fields: `type:"input",key,label,unit,decimals,min_milli,max_milli,step_milli,value_milli`. All four milli fields are signed bounded integer quantities in thousandths of the displayed unit. `min < max`, `step > 0`, initial in range and aligned, `max-min` divisible by step, <=1000 steps. Decimals 0–3; values/step align to decimal precision. Bounds ±1,000,000 displayed units; formatted endpoints ≤9 ASCII characters including unit to avoid numeric clipping. Stepper increments/decrements only clamped in-range state. Buttons 60×52 px (≈9.2×8.0mm on 49mm-wide display); controls and formula values remain visible for typical two-input apps; three-input apps scroll within generated area while navigation stays usable.
++- Formula exact fields: `type:"formula",key,label,unit,decimals,tokens`. RPN array max 15 tokens, max 7 binary arithmetic operators, stack max 8. Operands are exact single-key maps `{ "ref":"existing-input-key" }` or `{ "const_milli": integer }`; operators are strings `add`, `sub`, `mul`, `div` only. No formula-to-formula or other refs, recursion, loops, eval, script, callbacks or commands. All values finite, bounded ±1,000,000 in displayed units; validate conservative interval at every intermediate step, rejecting any range that can include division by zero or overflow, including literal zero. Output endpoints ≤14 display characters. Display rounding follows selected decimals, arithmetic is double with integer-milli state; not engineering-grade exact tolerance or financial calculation. Labels/title may be plain bounded ASCII; controls, markup, URL/scheme text and extra keys rejected. Units are bounded plain ASCII display labels, not dimensional analysis.
++- `heading`/`text` exact `type,text` (bounded plain text). No interactive actions beyond +/- or existing v1/v2 safe primitives in their own versions.
++
++State is preserved only when the entire parsed definition (same ID, title, labels, ordered nodes, units, bounds, defaults, tokens, precision) is exactly identical. Any change, including cosmetic labels or title or app switch, resets all inputs to initial values; invalid load clears app rather than retaining a stale display. No cross-session storage. The machine can reject conservative but mathematically safe formulas; this is intentional. For future remote producer, require schema parity/security review and UI authority before exposing any v3 route.
++
++## Examples and verification
++
++Three independently generated data-only specs in local review directory: `insert-fit.json` (shaft + diametral clearance; illustrative arithmetic, real fit depends on material/printer/measurement), `recipe-scale.json` (flour×servings÷4), `three-input-scroll.json` (distance÷MPG×price). Native actual touch: clearance 0.20→0.25, hole 8.20→8.25mm; shaft 8.00→8.10, hole 8.35; identical reload retained then title/label reset conditions; recipe 6→7 servings, flour 375.0→437.5g; scroll to third fuel input, price 3.50→3.75 USD, formula 14.00→15.00 USD. v2 archived public weather golden is pixel-identical, v1 drill and prior 16-frame native touch/local-app regression pass. v3 malformed tests reject unknown operators/ref/style, duplicate keys and raw fields, division-zero and overflow, out-of-range/unaligned steps, bad types. Host model direct exact values and min/max, and ESP32-S3 object-only target compile of calc/scene/home pass. No full firmware build/flash.
++
++## Browser preview integration (local private Site only)
++
++Use candidate `dist/dotdock-renderer.mjs` and `.wasm` as a matched pair in the existing main synthetic/native demo Site folder (same origin). Replace only main `index.html` and `renderer.html` with root's copy tested as `native-preview-v3-reviewed.html`; preserve actual unpaired hardware preview subdirectory (current firmware), protocol lab, local mic script, private owner gate and license notices. The custom textarea MUST pass raw content unchanged to `dd_render_view`, without JSON.parse/stringify, so native duplicate-key rejection remains effective. Example buttons may construct fixed valid JSON with JSON.stringify; typed microphone preview stays narrow local Exampleville weather fallback, not live Dot. Independent minimal DOM test of exact proposed HTML invokes actual candidate WASM for weather, drill, fit, recipe, raw duplicate rejected, typed mic scenario, arbitrary phrase no-op, and no hardware microphone/network request. Hosted browser interaction still needs verification. No deployment performed by prototype author.
+diff --git a/components/wisp_shell/CMakeLists.txt b/components/wisp_shell/CMakeLists.txt
+--- a/components/wisp_shell/CMakeLists.txt
++++ b/components/wisp_shell/CMakeLists.txt
+@@ -9,7 +9,7 @@
+ 
+ wisp_component(
+     NAME wisp_shell
+-    SRCS src/dotdock_scene.cpp src/dotdock_transport.cpp src/dotdock.cpp src/dotdock_home.cpp src/activity.cpp src/conversation.cpp src/talk_key.cpp src/shell.cpp src/home.cpp
++    SRCS src/dotdock_calc.cpp src/dotdock_scene.cpp src/dotdock_transport.cpp src/dotdock.cpp src/dotdock_home.cpp src/activity.cpp src/conversation.cpp src/talk_key.cpp src/shell.cpp src/home.cpp
+          src/gestures.cpp src/mood.cpp src/body_text.cpp src/page_frame.cpp src/history.cpp
+          src/scene_list.cpp src/settings_page.cpp src/choice_page.cpp src/scene_recents.cpp
+          src/talk_overlay.cpp src/connections_page.cpp

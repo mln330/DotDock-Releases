@@ -1,0 +1,9 @@
+import json,shlex,subprocess,hashlib,concurrent.futures
+from pathlib import Path
+here=Path(__file__).resolve().parent;base=here.parent/'dotdock-source';head=subprocess.check_output(['git','-C',str(base),'rev-parse','HEAD'],text=True).strip();assert head.startswith('7d97a61'),head
+compiledb=base/'firmware/build-dotdock/compile_commands.json';db=json.loads(compiledb.read_text());out=here/'esp32-object-proof';out.mkdir(exist_ok=True)
+def one(name):
+ source=base/'components/wisp_shell/src'/name if name=='dotdock_home.cpp' else here/name
+ template='dotdock_scene.cpp' if name=='dotdock_calc.cpp' else name;e=[x for x in db if x['file'].endswith('/components/wisp_shell/src/'+template)][0];args=shlex.split(e['command']);assert 'xtensa-esp32s3-elf-g++' in args[0] and '-DDOTDOCK_SYNTHETIC_DEMO=1' not in args;args.insert(1,'-I'+str(here/'include'));target=out/(name+'.obj');args[args.index('-o')+1]=str(target);args[-1]=str(source);p=subprocess.run(args,cwd=e['directory'],capture_output=True,text=True);(out/(name+'.log')).write_text(p.stdout+p.stderr);assert p.returncode==0,p.stderr[-5000:];return{'source':name,'bytes':target.stat().st_size,'object_sha256':hashlib.sha256(target.read_bytes()).hexdigest(),'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'compiler':args[0].split('/')[-1],'synthetic_demo':False}
+with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:result=list(pool.map(one,['dotdock_calc.cpp','dotdock_scene.cpp','dotdock_home.cpp']))
+receipt={'base_commit':head,'compile_db_sha256':hashlib.sha256(compiledb.read_bytes()).hexdigest(),'results':result,'scope':'target object compile only, new ABI recompiled home; no relink, flash or hardware test'};(out/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n');print(json.dumps(receipt,indent=2))

@@ -1,0 +1,18 @@
+# Ambient interface opportunities
+
+Prioritized research for a 320×480 portrait touchscreen, complementing the existing home brief, Activity history, Needs you items, light/dark themes, declarative generated views, charts and calculators. Pinning and focus cards are planned, not active features.
+
+| Priority | Feature | User value and implementation boundary |
+| --- | --- | --- |
+| 1 | Now / live focus | One relevant running task, actual progress or elapsed time, tap to see full details. Never fabricate an ETA; render from status data changes only. [Wear OS ongoing activities](https://developer.android.com/design/ui/wear/guides/m2-5/behaviors-and-patterns/ongoing-activities) |
+| 2 | Pinned generated dashboards | Preserve useful generated apps, charts and calculations instead of recreating them. Explicit Pin/Unpin; 4–6 favorites, bounded view IDs and storage. Owner-private content stays scoped; expiry and stale labels preserved. [Smart Stack](https://support.apple.com/guide/watch/see-widgets-in-the-smart-stack-apdecf142fb9/27/watchos/27), [Stream Deck profiles](https://docs.elgato.com/stream-deck/profiles/getting-started/) |
+| 3 | Conversational state | Display transcript preview, Listening/Queued/Thinking/Reply/Timed out, stop/retry/correction, up to three contextual follow-up choices. Real actions depend on secure event/return transport. [Google conversation design](https://developers.google.com/assistant/conversation-design/chips) |
+| 4 | Ambient privacy mode | Large clock, robot, one tiny unread marker, redacted idle brief, quiet hours and dim on idle. Tap restores full view; do not assume the board has an ambient sensor. [Nest display ambient mode](https://support.google.com/googlehome/answer/9137285) |
+| 5 | Actionable Inbox | Local snooze, explicit bounded choices, pending vs acknowledged, no optimistic task completion. Secure owner-specific return action needed for real decisions. [Home Assistant actionable notifications](https://companion.home-assistant.io/docs/notifications/actionable-notifications/) |
+| 6 | Local multi-timer and focus | Multiple timers, pause/extend/cancel locally; no model calls and no polling when idle. [Home Assistant timer controls](https://www.home-assistant.io/blog/2026/12/02/release-202612/) |
+| 7 | Continue on phone | Read long content or finish complex confirmation on an authenticated same-owner surface. No account IDs, raw transcripts or secrets in handoff URLs or QR. [Apple Handoff](https://developer.apple.com/documentation/foundation/implementing-handoff-in-your-app) |
+| 8 | Freshness and connection | Distinguish status live and voice offline, last good sync age, stale/expired/retry. [ActivityKit freshness](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications) |
+| 9 | Quick controls | Brightness, volume, quiet mode and actual mic state using accessible Setup or quick tray. Software mute is not physical mute. [Home Assistant Voice](https://www.home-assistant.io/voice-pe/) |
+| 10 | Personal modes | Manually select Desk, Workshop and Focus with different pinned apps. No AI prediction or background model traffic. [Stream Deck profiles](https://docs.elgato.com/stream-deck/profiles/getting-started/) |
+
+Build pinning and focus after event-driven voice gets a verified path. Use bounded, owner-scoped data, native shapes and glyphs, small caches, touch targets around 44–48px, no color-only statuses, no newly required cloud polling, and check flash headroom, actual runtime heap and CPU. Local timers/settings must consume no model calls. All connection-dependent features remain scoped and offline until actual pairing and return transport are accepted.

@@ -1,0 +1,11 @@
+{
+  "base_commit": "7d97a61b82e24c1ee5b9461a9957589a6afc7cb3",
+  "v8_header_overlay": true,
+  "compile_db_sha256": "44034457246bb708dad33f7a7c9a8c6fd4d0ee1c79957199ad38499752fcb864",
+  "source_sha256": "e008fc55b1650fae5a33b66b9a261bde1bb85bda85bac0468da5808a73bd5c10",
+  "object_sha256": "98304916690627ab5ed7f8f94234015656565567398d40337ccce8d894fb023e",
+  "object_bytes": 901292,
+  "compiler": "xtensa-esp32s3-elf-g++",
+  "synthetic_demo": false,
+  "scope": "single target object compile only; no firmware relink, flash or hardware test"
+}

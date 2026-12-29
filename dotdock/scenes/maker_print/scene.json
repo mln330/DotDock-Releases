@@ -1,0 +1,18 @@
+{
+  "id": "maker_print",
+  "name": "Print Demo",
+  "version": "1.0.0",
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "status",
+      "description": "Synthetic printer dashboard status; no printer connection",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "timeout_ms": 3000
+    }
+  ],
+  "background": false
+}

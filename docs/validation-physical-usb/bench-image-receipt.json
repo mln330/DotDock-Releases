@@ -1,0 +1,68 @@
+{
+  "scope": "Offline physical ES3C35P USB-Serial-JTAG native LVGL snapshot test profile; no hardware boot or real event tested on panel.",
+  "source_commit": "1967ef6d06ad1fa0abfa2a6e04cba4b8c9a8fb98",
+  "sdk": "v6.0.3",
+  "board": "lcdwiki_es3c35p",
+  "profile": "DOTDOCK_CURRENT_RENDERER=ON DOTDOCK_PHYSICAL_USB_BENCH=ON",
+  "app_descriptor": "esptool v5.7.0\nImage size: 3202880 bytes\n\nESP32-S3 Image Header\n=====================\nImage version: 1\nEntry point: 0x40379498\nSegments: 7\nFlash size: 16MB\nFlash freq: 80m\nFlash mode: DIO\n\nESP32-S3 Extended Image Header\n==============================\nWP pin: 0xee (disabled)\nFlash pins drive settings: clk_drv: 0x0, q_drv: 0x0, d_drv: 0x0, cs0_drv: 0x0, hd_drv: 0x0, wp_drv: 0x0\nChip ID: 9 (ESP32-S3)\nMinimal chip revision: v0.0, (legacy min_rev = 0)\nMaximal chip revision: v0.99\n\nSegments Information\n====================\nSegment   Length   Load addr   File offs  Memory types\n-------  -------  ----------  ----------  ------------\n      0  0xefd9c  0x3c210020  0x00000018  DROM\n      1  0x00254  0x3fc99000  0x000efdbc  BYTE_ACCESSIBLE, MEM_INTERNAL, DRAM\n      2  0x209dfc  0x42000020  0x000f0018  IROM\n      3  0x03128  0x3fc99254  0x002f9e1c  BYTE_ACCESSIBLE, MEM_INTERNAL, DRAM\n      4  0x10f28  0x40378000  0x002fcf4c  MEM_INTERNAL, IRAM\n      5  0x00024  0x500001c8  0x0030de7c  RTC_DATA\n      6  0x00060  0x600fe000  0x0030dea8  RTC_DRAM, RTC_IRAM\n\nESP32-S3 Image Footer\n=====================\nChecksum: 0x98 (valid)\nValidation hash: 43c4e8f01d66f7a6e8d82a7706023073c1ea91cd6cfdf7f68780e03821dd37fe (valid)\n\nApplication Information\n=======================\nProject name: wisp\nApp version: 0.5.1-48-g02b6195-dirty\nCompile time: Dec 23 2026 20:08:57\nELF file SHA256: cbd996312d12c85edc0ae2b9c247cdf09173200e3911aa2cf2e0643b3d275187\nESP-IDF: v6.0.3\nMinimal eFuse block revision: 0.0\nMaximal eFuse block revision: 1.99\nMMU page size: 64 KB\nSecure version: 0\n",
+  "flash_bytes": 16777216,
+  "image_sha256": "18012b150976c4fd347d1cebc846188370e7284950aa8aba6269fedafe1dccbd",
+  "elf_sha256": "cbd996312d12c85edc0ae2b9c247cdf09173200e3911aa2cf2e0643b3d275187",
+  "map_sha256": "e136fe1724e594b28bb9b217e63e172fa25a7da1d58de4bea438e8105aa78837",
+  "regions": [
+    {
+      "name": "bootloader",
+      "offset": 0,
+      "size": 22112,
+      "sha256": "13a1581cfedf580b74f1e4a3953414d508162591cfea8ab28ebb957141da8e7b"
+    },
+    {
+      "name": "partition-table",
+      "offset": 32768,
+      "size": 3072,
+      "sha256": "b36c4bd8a170942f37688a3bf5cee8c1420f32b52ae4949b9e56696c2f1c659a"
+    },
+    {
+      "name": "ota-data",
+      "offset": 61440,
+      "size": 8192,
+      "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+    },
+    {
+      "name": "app",
+      "offset": 131072,
+      "size": 3202880,
+      "sha256": "e66031c665d0042b538695feafee3d6cedb2150ee292f87edaa802c89cd1e88c"
+    },
+    {
+      "name": "glyphs",
+      "offset": 9568256,
+      "size": 1122585,
+      "sha256": "f6a697dd9906e92b120e1acc297145f9061ef2837de78f278efff17447c699c7"
+    },
+    {
+      "name": "fonts",
+      "offset": 13828096,
+      "size": 2431464,
+      "sha256": "31a8b3c52765060178a057687973f66f59f6ff04d928477fa86cd6fb338ffe2f"
+    }
+  ],
+  "app_partition_bytes": 4718592,
+  "app_free_bytes": 1515712,
+  "physical_serial_test": false,
+  "physical_boot": false,
+  "physical_pairing": false,
+  "physical_release_ready": false,
+  "native_protocol_literals_present": true,
+  "known_owner_endpoint_literal_matches": 0,
+  "static_dram_data_bytes": 13180,
+  "static_dram_bss_bytes": 7072,
+  "iram_text_bytes": 68387,
+  "build_steps": 38,
+  "renderer_graph": {
+    "overlay_sources": 3,
+    "abi_dependents": 2,
+    "duplicate_sources": 0,
+    "bench_flag_exact_source_count": 5
+  }
+}

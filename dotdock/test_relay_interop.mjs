@@ -1,0 +1,33 @@
+// No network: exercise the exact independently supplied Worker with an in-memory store.
+import {readFileSync,writeFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+import {spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+const [wire,workerPath,fixturePath]=process.argv.slice(2);
+const {makeWorker}=await import(pathToFileURL(workerPath));
+const fixture=readFileSync(fixturePath,'utf8');
+const storeClass=fixture.slice(fixture.indexOf('class MemoryStore'),fixture.indexOf('async function fixture'));
+const Store=Function(storeClass+';return MemoryStore')();
+const store=new Store(), now=1797984000;
+const token='synthetic-device-only-token-not-real';
+const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('');
+const env={OWNER_ID:'synthetic-owner',DEVICE_ID:'synthetic-device',DEVICE_HASH:hash};
+let jobs=[];
+const ctx={waitUntil(p){jobs.push(p)}};
+const worker=makeWorker({store,clock:()=>now});
+const request=spawnSync(wire,[],{encoding:'utf8'});assert.equal(request.status,0);
+const fetch=async(path,body,owner=false,method='POST')=>{
+ const headers={'Content-Type':'application/json',...(owner?{'oai-authenticated-user-id':env.OWNER_ID}:{Authorization:'Bearer '+token})};
+ return worker.fetch(new Request('https://synthetic.invalid'+path,{method,headers,...(method==='GET'?{}:{body:JSON.stringify(body)})}),env,ctx);
+};
+const post=await fetch('/api/device/requests',JSON.parse(request.stdout)); assert.equal(post.status,202);
+const duplicate=await fetch('/api/device/requests',JSON.parse(request.stdout));assert.equal(duplicate.status,202);
+const rpc=async(name,args)=>{const response=await fetch('/mcp',{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},true);return response.json()};
+const pending=await rpc('get_pending_request',{request_id:'req-interop'});assert.equal(pending.result.structuredContent.requests.length,1);
+const card={request_id:'req-interop',kind:'card',title:'Synthetic cross-language reply',privacy:'private',blocks:[{kind:'text',label:'Interop',value:'Actual relay fixture; no real account'}]};
+const published=await rpc('publish_card',card);assert.equal(published.result.structuredContent.state,'ready');
+const inbox=await fetch('/api/device/inbox?after=0',null,false,'GET');assert.equal(inbox.status,200);const envelope=await inbox.text();
+writeFileSync(new URL('./relay-wire-envelope.json',import.meta.url),envelope);
+const verified=spawnSync(wire,['verify'],{input:envelope,encoding:'utf8'});assert.equal(verified.status,0,verified.stderr);process.stdout.write(verified.stdout);
+const ids=JSON.parse(envelope).items.map(x=>x.id);assert.equal((await fetch('/api/device/ack',{ids})).status,200);assert.equal((await fetch('/api/device/ack',{ids})).status,200);
+await Promise.all(jobs);console.log('PASS exact Worker request dedup, Dot tools publish, poll and repeated ack; zero network I/O');

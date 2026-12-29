@@ -1,0 +1,22 @@
+{
+  "scope": "native LVGL WebAssembly usage fixture states and preserved Ask/local Apps flow; no account/network data",
+  "hashes": {
+    "usage-normal": "8e46fdd21bd671637add26c13dcca45799e7b64eeed340f549c2d304452ba791",
+    "usage-low": "a417e77a64e1166fd7f2f27fce64acef9fc66b457a13721124995ecfe2dfc956",
+    "usage-stale": "612fed83185c0f818cd7bf6b698002cc4dc34049af75a98c447ed079cc7a7f39",
+    "usage-unavailable": "132c47a06ed327561908e2abc54f3772c252231306ff571f29d875cafb0f30f3",
+    "usage-other-window": "aea913f8d6b535e06c7b869dec985df45650dedf1b53df6f434956ed66a2f32e",
+    "usage-near-reset": "863f976970ae5ef36cf793d3b4a9d1fde0bb1f79d50c2c38b0fa6bb8d917f8e1",
+    "usage-expired": "5fde0a7f70ce9f7c585199a668d0f37e752e00b5080fd86d8e41299fc0994285",
+    "usage-stale-clock": "1fb2d64a4c7a578d8e8d8c0e7db03aad1894024d65d021d1a316e774c543ef5d",
+    "apps": "f7335a1538b4368961dce9ba433d58d948efc660124de3bba81ae120fb0b4527",
+    "cost": "5994695d79b8459d6ed8a0bd39a58ef9bb4e59fda75563d6e2a82ec82b6e3f49",
+    "cost-adjusted": "a8f576f7d78abac4e37bd1b132c5c340e5b1c33dfb9c6fb370d92531c6cd85de",
+    "home-return": "0f014cf7617861990b343b6832f87629abb1462dd1a13eaf865c6c68b1e58daa",
+    "listening": "7f16b6a63be601ff2133878af3e5fbc4797cd9ec542550ca16a7d946e135b0a1",
+    "confirm": "b21e53bff433334e4148f278a66abbd0a047ad2a41a7fb993dbc8bf32692fbb9",
+    "queued": "e91b443472ad483f3c2675b5a241b00ee0847f1bce5edc36772b896d65e6404a",
+    "reply-private": "35e419b86dd346cdbaf64d3590123ca5e76ce2d67471318922b0288cc6024b6d",
+    "reply-revealed": "18405e46090bd8a43a318ec317d155efa8b992d3bcaf2ad424f6b18e05b7ee8e"
+  }
+}

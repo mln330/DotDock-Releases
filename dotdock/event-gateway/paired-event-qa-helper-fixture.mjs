@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import {createHmac} from 'node:crypto';
+import {makePairedQaSender} from './paired-event-qa-helper.mjs';
+import {makePairedSubscription,makePairedCallbackJob,signPairedJob,verifyPairedReceipt} from '../device-mailbox/site/paired-event-dispatch.mjs';
+const now=1800000000000,c={mode:'synthetic',scope:'a'.repeat(32),owner:'b'.repeat(64),expires:now+120000},box='c'.repeat(32),key=Buffer.alloc(32,0xdd),provider=Buffer.alloc(32,123);
+const sub=await makePairedSubscription(c,box,{name:'dotdock.request_ready',arguments:{},delivery:{mode:'webhook',url:'https://connectors.api.openai.com/events/fixture',secret:'whsec_'+provider.toString('base64')}},now);
+let calls=0;
+const send=makePairedQaSender({key,owner:c.owner,scope:c.scope,box,now:()=>now,resolve:async host=>{assert.equal(host,'connectors.api.openai.com');return ['1.1.1.1']},post:async(u,b,h,ip)=>{assert.equal(ip,'1.1.1.1');assert.equal(h['webhook-signature'],'v1,'+createHmac('sha256',provider).update(h['webhook-id']+'.'+h['webhook-timestamp']+'.').update(b).digest('base64'));calls++;const p=JSON.parse(b);return {status:200,contentType:'application/json',bodyB64:Buffer.from(JSON.stringify(p.challenge?{challenge:p.challenge}:{})).toString('base64')}}});
+const v=await makePairedCallbackJob(c,box,sub,'verification',now),signed=await signPairedJob(key.toString('hex'),v.payload);
+const x=await send(signed);assert.equal(x.kind,'verification');assert.equal((await verifyPairedReceipt(key.toString('hex'),v.payload,x.receipt,now+1,v.challenge)).status,200);await assert.rejects(send(signed));
+const row={scope:c.scope,owner_scope:c.owner,box,request_id:'f'.repeat(32),event_id:'evt_'+'0'.repeat(32),created_ms:now,expires:now+120000,state:'pending'};
+const e=await makePairedCallbackJob(c,box,sub,'event',now,row);
+for(const bad of [{...e.payload,box:'1'.repeat(32)},{...e.payload,url:'https://evil.test/test'},{...e.payload,expires:now}])await assert.rejects(send(await signPairedJob(key.toString('hex'),bad)));
+const r=await send(await signPairedJob(key.toString('hex'),e.payload));assert.equal(r.kind,'event');assert.equal(calls,2);await assert.rejects(send(signed));
+console.log('PASS trusted QA paired helper signed job/receipt, wrong box/host/stale/replay denied without external traffic');

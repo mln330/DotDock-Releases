@@ -1,0 +1,160 @@
+{
+  "version": 3,
+  "display": {
+    "width": 320,
+    "height": 480,
+    "approx_width_mm": 49,
+    "approx_height_mm": 73.5
+  },
+  "implementation": "actual DotDockHome + SceneView + LVGL shared by ESP32, SDL and WASM",
+  "identity": {
+    "production_default": "Dot",
+    "synthetic_fixture": "NOVA",
+    "runtime_setter": "DotDockHome::set_identity / dd_render_identity",
+    "authority": "presentation only"
+  },
+  "palette": {
+    "background": "#141B1E",
+    "surface": "#202B2E",
+    "text": "#F1F3EF",
+    "muted": "#A2B4B3",
+    "accent": "#73BDB1",
+    "warm": "#DD9767"
+  },
+  "font_px": [
+    16,
+    24,
+    32,
+    48
+  ],
+  "primary": {
+    "x": 16,
+    "y": 328,
+    "width": 288,
+    "height": 60
+  },
+  "nav": {
+    "y": 424,
+    "height": 52,
+    "width": 68,
+    "gap": 8,
+    "items": [
+      {
+        "label": "Home",
+        "x": 12
+      },
+      {
+        "label": "Apps",
+        "x": 88
+      },
+      {
+        "label": "Inbox",
+        "x": 164
+      },
+      {
+        "label": "Setup",
+        "x": 240
+      }
+    ]
+  },
+  "flow": [
+    "home",
+    "sample listening (mic off)",
+    "physical confirmation",
+    "accepted / waiting",
+    "private reply ready",
+    "tap to reveal",
+    "30s hide / 120s expiry",
+    "manual retry"
+  ],
+  "dynamic_views": {
+    "version": [
+      1,
+      2,
+      3
+    ],
+    "envelope": [
+      "version",
+      "view_id",
+      "title",
+      "nodes"
+    ],
+    "node_types": [
+      "heading",
+      "text",
+      "metric",
+      "progress",
+      "chart",
+      "list",
+      "grid",
+      "card",
+      "button",
+      "hero",
+      "rows",
+      "row",
+      "input",
+      "formula",
+      "pair",
+      "pairs"
+    ],
+    "actions": [
+      "toggle-details"
+    ],
+    "numeric_inputs": true,
+    "arbitrary_code": false,
+    "remote_urls": false,
+    "max_json_bytes": 8192,
+    "max_nodes": 32,
+    "max_depth": 4,
+    "max_children": 8,
+    "live_delivery": false,
+    "formula": {
+      "ops": [
+        "add",
+        "sub",
+        "mul",
+        "div"
+      ],
+      "max_inputs": 4,
+      "max_formulas": 3,
+      "max_tokens": 15,
+      "state": "identical full spec only; volatile",
+      "touch_targets_px": [
+        60,
+        52
+      ],
+      "live_delivery": false
+    },
+    "pairs": {
+      "group_max": 8,
+      "columns": 2,
+      "label_max": 48,
+      "value_max": 16,
+      "optional_tag_max": 48,
+      "domain_semantics": false
+    }
+  },
+  "wasm_exports": [
+    "dd_render_init",
+    "dd_render_tick",
+    "dd_render_touch",
+    "dd_render_view (synthetic only)",
+    "dd_render_identity"
+  ],
+  "security": {
+    "microphone": "optional explicit browser-local meter or local-only speech; no audio upload",
+    "real_dot": false,
+    "credentials": false,
+    "production_pairing": false,
+    "live_view_entry": "Unsupported until authorized integration is implemented"
+  },
+  "screenshots": "native PNGs at this directory; same-source WASM PNGs under wasm/",
+  "deferred": [
+    "physical acceptance",
+    "actual voice",
+    "pairing/unpair/revocation storage",
+    "AppSpec install/permission/rollback",
+    "live transport",
+    "physical v3 firmware link and acceptance"
+  ]
+}

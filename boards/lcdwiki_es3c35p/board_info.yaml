@@ -1,0 +1,9 @@
+# LCDwiki ES3C35P (3.5" ESP32-S3 display module, ST77922 QSPI, ES8311).
+# Structure follows boards/waveshare_esp32_s3_touch_amoled_1_75c/board_info.yaml
+# (itself adapted from ESP-Claw, Apache-2.0, Copyright Espressif Systems --
+# see docs/references.md).
+board: lcdwiki_es3c35p
+chip: esp32s3
+version: 1.0.0
+description: "LCDwiki ES3C35P 3.5-inch ESP32-S3 display module"
+manufacturer: "LCDwiki"

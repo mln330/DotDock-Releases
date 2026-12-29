@@ -1,0 +1,90 @@
+diff --git a/components/wisp_shell/src/dotdock_scene.cpp b/components/wisp_shell/src/dotdock_scene.cpp
+--- a/components/wisp_shell/src/dotdock_scene.cpp
++++ b/components/wisp_shell/src/dotdock_scene.cpp
+@@ -75,15 +75,21 @@
+         if (depth > 4 || ++count > 32) return false;
+         const auto type = str(v, "type"), name = str(v, "id");
+         if (!id(name) || !ids.insert(name).second) return false;
+-        if (type == "column" || type == "grid" || type == "card" || type == "list" || type == "rows") {
++        if (type == "column" || type == "grid" || type == "card" || type == "list" || type == "rows" || type == "pairs") {
+             if (!keys(v, {"type", "id", "children"})) return false;
+             auto* c = v.find("children");
+             if (!c || c->type() != Value::Type::List || c->as_list().empty() ||
+                 c->as_list().size() > 8)
+                 return false;
+             for (const auto& x : c->as_list())
+-                if ((type == "rows" && str(x, "type") != "row") || !node(x, depth + 1)) return false;
++                if ((type == "rows" && str(x, "type") != "row") || (type == "pairs" && str(x,"type")!="pair") || !node(x, depth + 1)) return false;
+             return true;
++        }
++        if (type == "pair") {
++            return keys(v,{"type","id","first_label","first_value","second_label","second_value","tag"}) &&
++                   (!v.find("tag")||rich_text(str(v,"tag"),48)) &&
++                   rich_text(str(v,"first_label"),48) && rich_text(str(v,"second_label"),48) &&
++                   rich_text(str(v,"first_value"),16) && rich_text(str(v,"second_value"),16);
+         }
+         if (type == "hero" || type == "row") {
+             if (!icon_ok(str(v, "icon")) || !rich_text(str(v, "text"), type == "hero" ? 64 : 30) ||
+@@ -152,7 +158,11 @@
+         ok = false;
+         return Value{};
+     };
+-    if (kind == "hero" || kind == "row") {
++    if (kind == "pair") {
++        if (!rich || !keys(v,{"type","first_label","first_value","second_label","second_value","tag"}))return bad();
++        out["first_label"]=str(v,"first_label");out["first_value"]=str(v,"first_value");
++        out["second_label"]=str(v,"second_label");out["second_value"]=str(v,"second_value");if(v.find("tag"))out["tag"]=str(v,"tag");
++    } else if (kind == "hero" || kind == "row") {
+         if (!rich) return bad();
+         if (!keys(v, kind == "hero" ? std::initializer_list<const char*>{"type", "icon", "label", "value", "detail"}
+                                      : std::initializer_list<const char*>{"type", "icon", "label", "primary", "secondary"})) return bad();
+@@ -160,14 +170,14 @@
+         out["text"] = str(v, "label");
+         out["value"] = str(v, kind == "hero" ? "value" : "primary");
+         out[kind == "hero" ? "detail" : "secondary"] = str(v, kind == "hero" ? "detail" : "secondary");
+-    } else if (kind == "rows") {
++    } else if (kind == "rows" || kind == "pairs") {
+         if (!rich) return bad();
+         if (!keys(v, {"type", "children"})) return bad();
+         auto* c = v.find("children");
+         if (!c || c->type() != Value::Type::List || c->as_list().empty() || c->as_list().size() > 8) return bad();
+         List children;
+         for (const auto& child : c->as_list()) {
+-            if (str(child, "type") != "row") return bad();
++            if (str(child, "type") != (kind=="rows"?"row":"pair")) return bad();
+             children.push_back(normalize(child, next, depth + 1, ok, rich));
+         }
+         out["children"] = std::move(children);
+@@ -471,10 +481,11 @@
+ }
+ void SceneView::node(lv_obj_t* parent, const Value& v, bool half) {
+     const auto type = str(v, "type"), name = str(v, "id");
+-    auto* o = container(parent, type == "card" || type == "metric" || type == "hero");
++    auto* o = container(parent, type == "card" || type == "metric" || type == "hero" || type == "pair");
+     if (half) lv_obj_set_width(o, LV_PCT(48));
+-    if (type == "column" || type == "grid" || type == "card" || type == "list" || type == "rows") {
++    if (type == "column" || type == "grid" || type == "card" || type == "list" || type == "rows" || type == "pairs") {
+         if (type == "rows") lv_obj_set_style_pad_row(o, 2, 0);
++        if (type == "pairs") lv_obj_set_style_pad_row(o,4,0);
+         if (type == "grid") {
+             lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW_WRAP);
+             lv_obj_set_style_pad_column(o, 8, 0);
+@@ -482,6 +493,18 @@
+         for (const auto& x : v.find("children")->as_list()) node(o, x, type == "grid");
+     } else if (type == "text" || type == "heading")
+         text(o, str(v, "text"), type == "heading");
++    else if (type == "pair") {
++        lv_obj_set_style_pad_all(o,6,0);lv_obj_set_style_pad_top(o,4,0);lv_obj_set_style_pad_bottom(o,4,0);lv_obj_set_style_pad_row(o,1,0);
++        auto* row=container(o);lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW);lv_obj_set_style_pad_column(row,8,0);
++        if(v.find("tag"))text(o,str(v,"tag"),false,0xA2B4B3);
++        // Two equal flexible columns. Wrap instead of cropping labels or values on long content.
++        auto column=[&](const char* l,const char* value){
++            auto* col=container(row);lv_obj_set_width(col,LV_PCT(48));lv_obj_set_flex_grow(col,1);lv_obj_set_style_pad_row(col,0,0);
++            auto* label=text(col,str(v,l),false,0xF1F3EF);lv_obj_set_height(label,LV_SIZE_CONTENT);
++            auto* val=text(col,str(v,value),true,0x73BDB1);lv_obj_set_height(val,LV_SIZE_CONTENT);
++        };
++        column("first_label","first_value");column("second_label","second_value");
++    }
+     else if (type == "hero") {
+         lv_obj_set_flex_flow(o,LV_FLEX_FLOW_ROW);
+         lv_obj_set_flex_align(o,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_CENTER,LV_FLEX_ALIGN_CENTER);

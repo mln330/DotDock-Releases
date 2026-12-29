@@ -1,0 +1,169 @@
+diff --git a/components/wisp_shell/src/dotdock_home.cpp b/components/wisp_shell/src/dotdock_home.cpp
+--- a/components/wisp_shell/src/dotdock_home.cpp
++++ b/components/wisp_shell/src/dotdock_home.cpp
+@@ -90,6 +90,23 @@
+ }
+ #endif
+ }  // namespace
++void DotDockHome::set_usage_demo(unsigned mode) {
++#ifdef DOTDOCK_SYNTHETIC_DEMO
++    const auto now = os::now_ms();
++    switch (mode) {
++        case 0: usage_.set("Codex weekly",68,3*86400+6*3600,now); break;
++        case 1: usage_.set("Codex weekly",9,85*60,now); break;
++        case 2: usage_.set("Codex weekly",68,3*86400+6*3600,now,901); break;
++        case 4: usage_.set("Codex 5-hour",42,47*60,now); break;
++        case 5: usage_.set("Codex weekly",2,15*60,now); break;
++        default: usage_.clear(); break;
++    }
++    shown_key_.clear();
++    if (root_) refresh();
++#else
++    (void)mode;
++#endif
++}
+ void DotDockHome::set_identity(std::string name, uint32_t accent) {
+     if (name.empty() || name.size() > 48) return;
+     for (size_t i = 0; i < name.size();) {
+@@ -132,6 +149,7 @@
+     name_ = dotdock::fixture::display_name;
+     session_.paired(true);
+     generated_.load(dotdock::fixture::scene);
++    usage_.set("Codex weekly",68,3*86400+6*3600,os::now_ms());
+     auto* pill = box(root_, width_ - 74, 21, 54, 25, 0x393028, 12);
+     label(pill, 0, 3, 54, "Demo", 16, orange, true);
+ #else
+@@ -268,7 +286,8 @@
+                             std::to_string(int(session_.state())) + ":" + std::to_string(visible) +
+                             ":" + std::to_string(bool(listening_until_)) + ":" +
+                             std::to_string(profile_) + ":" + std::to_string(grams_) + ":" + note_ +
+-                            ":" + std::to_string(page_ == Page::Timer ? ms / 1000 : 0);
++                            ":" + std::to_string(page_ == Page::Timer ? ms / 1000 : 0) +
++                            (page_ == Page::Home && session_.state() == dotdock::State::Idle && !listening_until_ ? ":"+usage_.render_key(ms) : "");
+     if (key != shown_key_) {
+         shown_key_ = key;
+         render();
+@@ -354,6 +373,25 @@
+         } else if (s == dotdock::State::Failed || s == dotdock::State::Expired) {
+             label(card, 16, 12, w - 64, "Nothing was done on your behalf.", 16);
+             label(card, 16, 39, w - 64, "Tap below when you're ready.", 16, muted);
++        } else if (s == dotdock::State::Idle) {
++            const auto u = usage_.state(os::now_ms());
++            if (u == dotdock::UsageGlance::State::Fresh) {
++                label(card, 14, 7, w - 60, usage_.label()+" / Demo",16,muted);
++                const auto tint=usage_.percent()<=15?orange:teal;
++                label(card,14,28,132,std::to_string(usage_.percent())+"% left",24,tint);
++                label(card,150,35,w-196,"Reset "+usage_.reset_label(os::now_ms()),16,text,true);
++                box(card,14,62,w-60,5,line,3);
++                if (usage_.percent()>0) box(card,14,62,(w-60)*usage_.percent()/100,5,tint,3);
++            } else if (u == dotdock::UsageGlance::State::Stale) {
++                label(card,14,10,w-60,usage_.label()+" / Demo",16,muted);
++                label(card,14,36,w-60,"Stale - refresh needed",16,orange);
++            } else {
++                label(card,14,10,w-60,"Usage unavailable / Demo",16,muted);
++                label(card,14,36,w-60,"No current limit available",16,text);
++            }
++        } else if (s == dotdock::State::Unpaired) {
++            label(card,14,10,w-60,"Usage not linked",16,muted);
++            label(card,14,36,w-60,"No account usage available",16,text);
+         } else {
+             label(card, 16, 10, w - 64,
+                   visible                         ? "Printer 68%  /  9 min left"
+diff --git a/components/wisp_shell/include/wisp/shell/dotdock_home.hpp b/components/wisp_shell/include/wisp/shell/dotdock_home.hpp
+--- a/components/wisp_shell/include/wisp/shell/dotdock_home.hpp
++++ b/components/wisp_shell/include/wisp/shell/dotdock_home.hpp
+@@ -5,6 +5,7 @@
+ #include "wisp/hal/display_geometry.hpp"
+ #include "wisp/shell/dotdock.hpp"
+ #include "wisp/shell/dotdock_scene.hpp"
++#include "wisp/shell/dotdock_usage_glance.hpp"
+ namespace wisp::shell {
+ // UI-thread owned appliance shell. Identity is presentation, never account authority.
+ class DotDockHome {
+@@ -14,6 +15,8 @@
+     // Caller must establish owner authorization before supplying a real view.
+     Result<void> show_view(std::string_view spec);
+     void set_identity(std::string name, uint32_t accent = 0x73BDB1);
++    // Host-only synthetic fixture selection; non-synthetic firmware cannot supply quota data.
++    void set_usage_demo(unsigned mode);
+ 
+ private:
+     enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated };
+@@ -23,6 +26,7 @@
+     void begin_sample();
+     dotdock::Session session_;
+     dotdock::SceneView generated_;
++    dotdock::UsageGlance usage_;
+     lv_obj_t *root_ = nullptr, *content_ = nullptr, *clock_ = nullptr, *date_ = nullptr,
+              *halo_ = nullptr, *eye_left_ = nullptr, *eye_right_ = nullptr;
+     lv_obj_t* nav_[4]{};
+diff --git a/components/wisp_shell/include/wisp/shell/dotdock_usage_glance.hpp b/components/wisp_shell/include/wisp/shell/dotdock_usage_glance.hpp
+new file mode 100644
+--- /dev/null
++++ b/components/wisp_shell/include/wisp/shell/dotdock_usage_glance.hpp
+@@ -0,0 +1,35 @@
++#pragma once
++#include <algorithm>
++#include <cstdint>
++#include <string>
++#include <string_view>
++namespace wisp::shell::dotdock {
++// A single explicitly named usage window. No universal ChatGPT quota is implied.
++// All values must come from a verified source or a clearly labeled synthetic fixture.
++class UsageGlance {
++public:
++    enum class State {Unavailable,Fresh,Stale};
++    static constexpr uint32_t fresh_for_seconds=900;
++    bool set(std::string label,int percent,uint32_t reset_after_seconds,uint64_t received_ms,uint32_t age_at_receipt_seconds=0){
++        clear();
++        if(label.empty()||label.size()>22||!std::all_of(label.begin(),label.end(),[](unsigned char c){return(c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c==' '||c=='-';})||percent<0||percent>100||reset_after_seconds==0||reset_after_seconds>31U*86400U||age_at_receipt_seconds>31U*86400U)return false;
++        label_=std::move(label);percent_=percent;reset_=reset_after_seconds;received_ms_=received_ms;age_=age_at_receipt_seconds;available_=true;return true;
++    }
++    void clear(){label_.clear();percent_=0;reset_=age_=0;received_ms_=0;available_=false;}
++    State state(uint64_t now_ms) const {if(!available_)return State::Unavailable;auto age=age_seconds(now_ms);return age>fresh_for_seconds||age>=reset_?State::Stale:State::Fresh;}
++    const std::string& label()const{return label_;}
++    int percent()const{return percent_;}
++    // No stale or reset-elapsed percentage must remain visible.
++    std::string reset_label(uint64_t now_ms)const {
++        if(state(now_ms)!=State::Fresh)return "Refresh needed";
++        auto remaining=uint64_t(reset_)-age_seconds(now_ms);auto minutes=(remaining+59)/60;
++        if(minutes>=1440)return std::to_string(minutes/1440)+"d "+std::to_string((minutes%1440)/60)+"h";
++        if(minutes>=60)return std::to_string(minutes/60)+"h "+std::to_string(minutes%60)+"m";
++        return std::to_string(minutes)+"m";
++    }
++    std::string render_key(uint64_t now_ms)const{return label_+":"+std::to_string(int(state(now_ms)))+":"+std::to_string(percent_)+":"+reset_label(now_ms);}
++private:
++    uint64_t age_seconds(uint64_t now_ms)const {if(now_ms<received_ms_)return uint64_t(fresh_for_seconds)+1;return uint64_t(age_)+(now_ms-received_ms_)/1000;}
++    std::string label_;int percent_=0;uint32_t reset_=0,age_=0;uint64_t received_ms_=0;bool available_=false;
++};
++}
+diff --git a/dotdock/wasm/browser-emulator-lvgl.cpp b/dotdock/wasm/browser-emulator-lvgl.cpp
+--- a/dotdock/wasm/browser-emulator-lvgl.cpp
++++ b/dotdock/wasm/browser-emulator-lvgl.cpp
+@@ -47,5 +47,6 @@
+ EMSCRIPTEN_KEEPALIVE void dd_render_tick(int ms){if(ms>0)virtual_ms+=ms;home->refresh();lv_timer_handler();lv_refr_now(display);}
+ EMSCRIPTEN_KEEPALIVE int dd_render_view(const char* spec){return bool(home->show_view(spec));}
+ EMSCRIPTEN_KEEPALIVE void dd_render_identity(const char* name){home->set_identity(name);}
++EMSCRIPTEN_KEEPALIVE void dd_render_usage_demo(int mode){home->set_usage_demo(mode);lv_refr_now(display);}
+ EMSCRIPTEN_KEEPALIVE void dd_render_touch(int x,int y,int pressed){tx=x;ty=y;down=pressed!=0;lv_indev_read(touch);home->refresh();lv_refr_now(display);}
+ }
+diff --git a/dotdock/USAGE-GLANCE-DEMO.md b/dotdock/USAGE-GLANCE-DEMO.md
+new file mode 100644
+--- /dev/null
++++ b/dotdock/USAGE-GLANCE-DEMO.md
+@@ -0,0 +1,15 @@
++# Native home usage glance (isolated owner-private demo)
++
++Actual v8 shared native C++/LVGL renderer (generic pairs + interactive v3 calculator) retained; only Home and WASM fixture binding added. Main Ask action, nav, current conversation state and local Apps remain unchanged. Default home idle card shows one named **Codex weekly / Demo** metric: synthetic percent remaining and relative reset, with a compact progress bar. Low sample amber, normal teal; other generic named window `Codex 5-hour / Demo` uses exact same renderer. No universal ChatGPT quota is claimed. Root confirmed owner-private Settings Usage only exposes Work/Codex windows (`window_minutes`, rounded `remaining_percent`, `reset_after_seconds`) and credits; Dot's own quota and other ChatGPT limits unavailable. No real owner values accessed or copied, not a live connected display.
++
++Usage model accepts bounded safe label, integral 0–100 percent, 1s–31d relative reset, initial observation age and monotonic receipt clock; stale after 15 minutes, reset elapsed or clock rollback. No stale or unavailable percentage/gauge is displayed; no inferred fresh window after reset. The normal demo default is intentionally invented 68% / 3d6h; low 9% / 1h25m, other 42% / 47m, near-reset 2% / 15m; synthetic-only test values. The home usage card persists on Home until other conversation state takes priority (ask/confirm/queue/reply result unchanged). Production/unpaired Home explicitly says `Usage not linked` / `No account usage available`; actual unpaired WASM proves fixture setter is no-op and offline sample still works. The existing production `show_view` external route stays blocked. `dd_render_usage_demo(int mode)` only selects six fixed local host synthetic fixture modes; non-synthetic firmware setter is no-op. No remote handler, arbitrary usage data input, token, credentials, network, actual Settings access, microphone or account link added. A future live private usage adapter must verify identity, owner authorization, explicit time window/scope, source, refresh and expiry separately.
++
++## Local visual proof / tests
++
++`node test-usage.mjs`: actual 320×480 native WASM screenshots normal/low/stale/unavailable/other/near-reset/elapsed, stale by local clock, and Ask/local Apps/ready states; no actual network. `node test-unpaired.mjs`: actual non-synthetic WASM, usage fixture ignored, no linked account, explicit offline sample remains reachable, external view rejected. `g++ -std=c++20 -Wall -Wextra -Werror -Iinclude test-model.cpp -o model-test && ./model-test`: generic model boundaries, relative reset, stale, rollback, invalid inputs. Prior 16-frame native touch/local app regression passed. `python verify-esp32-compile.py`: actual Xtensa ESP32-S3 production object only (using v8 SceneView header overlay), no relink/flash/physical test. Existing v8 pair/browser artifact and unpaired physical candidate untouched.
++
++## Exact private browser integration (reviewer action only; no deployment here)
++
++`native-preview-usage.html` is an isolated copy of current v8 main preview, with a small sample state selector, query support `?usage=normal|low|stale|unavailable|other|near-reset`, and version-specific imports. The default `dd_render_init()` already shows normal fixture. Selector calls `dd_render_usage_demo` locally; tap Home to see selected state. No `fetch` or account usage involved. `node test-site.mjs` independently executes exact candidate HTML in minimal mock DOM using actual native WASM: low URL option, state selector, old weather/interactive fit/CFP display, typed mic local weather callback, arbitrary account-usage phrase no-op, no network/media. Real browser permissions/presentation remain unverified.
++
++Copy only the matched pair `dist/dotdock-renderer.mjs` and `.wasm` into the main private Site under names `dotdock-renderer-v9-usage.mjs` / `dotdock-renderer-v9-usage.wasm`. Replace main `index.html` and `renderer.html` with `native-preview-usage.html` (uses matching locateFile mapping; raw custom JSON validation preserved). Retain v8 version assets for existing `mic-rehearsal.html`, all unpaired hardware preview files, protocol lab, `mic-demo.mjs`, notices/licenses, private owner gate, and any owner live commissioning scope unchanged. Do not publish or activate this candidate absent root review. Do not use non-synthetic `unpaired/` test WASM as a physical firmware replacement. Review patch is against exact base 7d97a61 for Home/header/wrapper; shared v8 calculator/pair SceneView overlay already exists separately. It adds no production usage route and has not been applied to original checkout.

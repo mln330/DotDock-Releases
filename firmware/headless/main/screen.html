@@ -1,0 +1,74 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DotDock hardware screen</title>
+<style>body{background:#0d1522;color:#e8f1fb;font:15px system-ui;margin:0;padding:16px;text-align:center}h1{font-size:18px;margin:0 0 5px}p{color:#a8bbd3;margin:8px auto;max-width:360px}canvas{width:min(100%,320px);height:auto;aspect-ratio:2/3;touch-action:none;border-radius:12px;background:#131c2b;border:1px solid #405977}button{padding:12px 22px;color:#eaf4ff;background:#1f4779;border:0;border-radius:8px;font:inherit}#status{font-size:13px}textarea{box-sizing:border-box;width:min(100%,460px);min-height:150px;margin:8px 0;padding:8px;background:#152235;color:#e8f1fb;border:1px solid #405977}details{margin:16px auto;max-width:460px;text-align:center}summary{cursor:pointer}</style></head>
+<body><h1>DotDock · hardware screen</h1><p>Pixels rendered on the ESP32, not in your browser.</p><canvas id="display" width="320" height="480"></canvas><p id="status">Connecting...</p><button id="refresh">Refresh display</button><section id="open-pairing" hidden><button id="pair-link-button">Get pairing link</button><p><a id="pair-link" style="color:#8bc9ff;overflow-wrap:anywhere"></a></p></section><p>Bench mode. Voice and live account data remain disabled until secure pairing is verified.</p>
+<section id="wifi-setup" hidden><h2>Home Wi-Fi (temporary)</h2><p>Public test only. The password stays on this device until reset. Use its setup Wi-Fi to enter it.</p><label>Network <input id="wifi-ssid" maxlength="32" autocomplete="off"></label><br><label>Password <input id="wifi-password" type="password" maxlength="63" autocomplete="off"></label><br><button id="wifi-submit">Join Wi-Fi</button> <button id="wifi-check">Check connection</button><p id="wifi-status"></p><p>Once a viewing link appears, return your phone to home Wi-Fi and open that exact link. Keep the link private.</p><a id="wifi-link" style="color:#8bc9ff;overflow-wrap:anywhere"></a></section><details><summary>Hardware dashboard test</summary><p>Paste a public, synthetic ViewSpec (not personal information). This renders on the chip, without a model call.</p><textarea id="spec" maxlength="6144">{"version":2,"view_id":"bench-chart","title":"Hardware chart test","nodes":[{"type":"chart","style":"line","label":"Test series","min":0,"max":100,"points":[{"label":"A","value":25},{"label":"B","value":70},{"label":"C","value":45}]}]}</textarea><br><button id="test-view">Render on ESP32</button><p id="test-result"></p></details>
+<script>
+'use strict';
+const token='__TOKEN__', canvas=document.querySelector('#display'),ctx=canvas.getContext('2d'),status=document.querySelector('#status');
+let updating=false,again=false,queue=Promise.resolve(),pointer=null,lastMove=0;
+const headers={'X-DotDock-Bench':token};
+function decodeFrame(raw){
+  if(raw.byteLength>320*480*2+8192)throw Error('oversize');
+  const data=new DataView(raw),image={data:new Uint8ClampedArray(320*480*4),width:320,height:480},coverage=new Uint8Array(320*480);let i=0,pixels=0;
+  while(i+8<=data.byteLength){
+   const x=data.getUint16(i,true),y=data.getUint16(i+2,true),w=data.getUint16(i+4,true),h=data.getUint16(i+6,true);i+=8;
+   if(!w||!h||x+w>320||y+h>480||i+w*h*2>data.byteLength)throw Error('invalid tile');
+   for(let row=0;row<h;row++)for(let col=0;col<w;col++){
+    const p=(y+row)*320+x+col,c=data.getUint16(i,true);i+=2;if(coverage[p])throw Error('duplicate pixel');coverage[p]=1;pixels++;
+    image.data[4*p]=((c>>11)&31)*255/31;image.data[4*p+1]=((c>>5)&63)*255/63;image.data[4*p+2]=(c&31)*255/31;image.data[4*p+3]=255;
+   }
+  }
+  if(i!==data.byteLength||pixels!==320*480)throw Error('incomplete frame');
+  return image;
+}
+async function refresh(){
+ if(updating){again=true;return;}updating=true;
+ try{
+  const start=performance.now(),r=await fetch('/frame',{headers,cache:'no-store'});if(!r.ok)throw Error('display unavailable');
+  const raw=await r.arrayBuffer();const decoded=decodeFrame(raw),image=new ImageData(decoded.data,decoded.width,decoded.height);
+  ctx.putImageData(image,0,0);status.textContent='Hardware display · '+Math.round(performance.now()-start)+' ms frame';
+ }catch(e){status.textContent='Display unavailable · retrying';}
+ finally{updating=false;if(again){again=false;void refresh();}}
+}
+function send(e,down){
+ const r=canvas.getBoundingClientRect(),x=Math.min(319,Math.max(0,Math.floor((e.clientX-r.left)*320/r.width))),y=Math.min(479,Math.max(0,Math.floor((e.clientY-r.top)*480/r.height)));
+ const raw=new Uint8Array(5),d=new DataView(raw.buffer);d.setUint16(0,x,true);d.setUint16(2,y,true);raw[4]=down?1:0;
+ queue=queue.catch(()=>{}).then(async()=>{const r=await fetch('/touch',{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body:raw,cache:'no-store'});if(!r.ok)throw Error('touch rejected');}).then(()=>{if(!down)void refresh();}).catch(()=>{status.textContent='Touch unavailable';});
+}
+canvas.addEventListener('pointerdown',e=>{if(pointer!==null)return;pointer=e.pointerId;canvas.setPointerCapture(pointer);send(e,true)});
+canvas.addEventListener('pointermove',e=>{if(pointer!==e.pointerId||performance.now()-lastMove<120)return;lastMove=performance.now();send(e,true)});
+function release(e){if(pointer!==e.pointerId)return;pointer=null;send(e,false)}
+canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);canvas.addEventListener('lostpointercapture',release);
+document.querySelector('#refresh').onclick=refresh;
+document.querySelector('#pair-link-button').onclick=async()=>{
+ const a=document.querySelector('#pair-link');a.removeAttribute('href');a.textContent='Requesting link…';
+ try{const r=await fetch('/pairing',{headers,cache:'no-store'}),s=await r.text();
+ if(!r.ok||!/^https:\/\/[a-z0-9.-]+\.chatgpt\.site\/pair#dd1=[A-Za-z0-9_-]{118}$/.test(s))throw Error('no offer');
+ a.href=s;a.textContent='Open secure owner pairing';
+ }catch{a.textContent='First tap Link your Dot on the hardware screen.';}
+};
+document.querySelector('#test-view').onclick=async()=>{
+ const result=document.querySelector('#test-result'),button=document.querySelector('#test-view'),value=document.querySelector('#spec').value;
+ button.disabled=true;
+ try{if(new TextEncoder().encode(value).length>6144)throw Error('Too large');const r=await fetch('/view',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:value,cache:'no-store'});result.textContent=r.ok?'Rendered on the chip.':'The native renderer rejected the view.';await refresh();}catch{result.textContent='Test request unavailable.';}finally{button.disabled=false;}
+};
+setInterval(()=>{if(!document.hidden&&pointer===null)void refresh()},2500);void refresh();
+</script><script>
+'use strict';
+if(!document.querySelector('#wifi-setup').hidden){
+ const ssid=document.querySelector('#wifi-ssid'),password=document.querySelector('#wifi-password'),out=document.querySelector('#wifi-status'),link=document.querySelector('#wifi-link');
+ document.querySelector('#wifi-submit').onclick=async()=>{
+   let a=new TextEncoder().encode(ssid.value),b=new TextEncoder().encode(password.value);
+   password.value='';
+   if(a.length<1||a.length>32||b.length<8||b.length>63){b.fill(0);out.textContent='Enter a valid WPA2/WPA3-compatible network and password.';return;}
+   let body=new Uint8Array(2+a.length+b.length);body[0]=a.length;body[1]=b.length;body.set(a,2);body.set(b,2+a.length);b.fill(0);
+   try{let r=await fetch('/wifi',{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body,cache:'no-store'});out.textContent=await r.text();}
+   catch{out.textContent='The setup Wi-Fi may have changed channels. Rejoin it, then check connection.';}finally{body.fill(0);}
+ };
+ document.querySelector('#wifi-check').onclick=async()=>{
+   link.removeAttribute('href');link.textContent='';
+   try{let r=await fetch('/wifi',{headers,cache:'no-store'}),s=await r.text();if(r.ok&&/^http:\/\/(?:[0-9]{1,3}\.){3}[0-9]{1,3}#[a-f0-9]{32}$/.test(s)){link.href=s;link.textContent=s;out.textContent='Connected. Copy this temporary viewer link.';}else{out.textContent=s;}}
+   catch{out.textContent='Reconnect to the DotDock setup Wi-Fi and try again.';}
+ };
+}
+</script></body></html>

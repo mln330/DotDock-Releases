@@ -1,0 +1,107 @@
+{
+  "scope": "read-only check of two previously built Wisp archives and full-image contents, no hardware/provider test",
+  "builds": [
+    {
+      "archive": "Wisp-Standalone-ES3C35P-7eb1b1d.zip",
+      "archive_size": 20851794,
+      "archive_sha256": "4b6643966b7bf1996f405d8b6bf9eeb9879c51db16530bd58f4addb35a32ccd4",
+      "source": "7eb1b1da56f2c68d94d4e1afbd21a8171576ef63",
+      "merged_sha256": "0cfb96afc77258ee465ba77711b7d144e19be1ce41ae31c03b02da005aae51ef",
+      "merged_bytes": 16259560,
+      "checksum_entries_verified": 7,
+      "regions": [
+        {
+          "name": "bootloader/bootloader.bin",
+          "offset": 0,
+          "size": 22112,
+          "sha256": "c322ed8e8e1207e475efa9390461762c13a04f65eb7b2fb435ff432917cb32cc"
+        },
+        {
+          "name": "partition_table/partition-table.bin",
+          "offset": 32768,
+          "size": 3072,
+          "sha256": "b36c4bd8a170942f37688a3bf5cee8c1420f32b52ae4949b9e56696c2f1c659a"
+        },
+        {
+          "name": "ota_data_initial.bin",
+          "offset": 61440,
+          "size": 8192,
+          "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+        },
+        {
+          "name": "wisp.bin",
+          "offset": 131072,
+          "size": 3819248,
+          "sha256": "39b903ac57f0bc0d62ae66d61a6340b99dcff226f2a31b9d351e8ae1da87cd96"
+        },
+        {
+          "name": "glyphs.bin",
+          "offset": 9568256,
+          "size": 1122585,
+          "sha256": "f6a697dd9906e92b120e1acc297145f9061ef2837de78f278efff17447c699c7"
+        },
+        {
+          "name": "fonts.bin",
+          "offset": 13828096,
+          "size": 2431464,
+          "sha256": "31a8b3c52765060178a057687973f66f59f6ff04d928477fa86cd6fb338ffe2f"
+        }
+      ],
+      "ota_free_bytes": 899344,
+      "all_gaps_erased": true,
+      "physical_boot": false,
+      "credential_provisioning": false
+    },
+    {
+      "archive": "Wisp-Combined-Voice-Admin-2614446.zip",
+      "archive_size": 25260300,
+      "archive_sha256": "735e7c7d7abefc6904d4d51a3dda39c6435f8a066ee600e2ca7ae0971ddf9c33",
+      "source": "2614446",
+      "merged_sha256": "a970b2285b1418e6e3d3c68af785ae48c3d871cb2226e2375e80b79577f02f67",
+      "merged_bytes": 16259560,
+      "checksum_entries_verified": 7,
+      "regions": [
+        {
+          "name": "bootloader/bootloader.bin",
+          "offset": 0,
+          "size": 22112,
+          "sha256": "730e3ecdea0430ff8bb837a2bbaa8fdd9fe2920d046c5e77bc749325cb3864b7"
+        },
+        {
+          "name": "partition_table/partition-table.bin",
+          "offset": 32768,
+          "size": 3072,
+          "sha256": "b36c4bd8a170942f37688a3bf5cee8c1420f32b52ae4949b9e56696c2f1c659a"
+        },
+        {
+          "name": "ota_data_initial.bin",
+          "offset": 61440,
+          "size": 8192,
+          "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+        },
+        {
+          "name": "wisp.bin",
+          "offset": 131072,
+          "size": 3837008,
+          "sha256": "24887a177af4b1048972b4329a195bdf81073796087b7113223b28dc35fbc22c"
+        },
+        {
+          "name": "glyphs.bin",
+          "offset": 9568256,
+          "size": 1122585,
+          "sha256": "f6a697dd9906e92b120e1acc297145f9061ef2837de78f278efff17447c699c7"
+        },
+        {
+          "name": "fonts.bin",
+          "offset": 13828096,
+          "size": 2431464,
+          "sha256": "31a8b3c52765060178a057687973f66f59f6ff04d928477fa86cd6fb338ffe2f"
+        }
+      ],
+      "ota_free_bytes": 881584,
+      "all_gaps_erased": true,
+      "physical_boot": false,
+      "credential_provisioning": false
+    }
+  ]
+}

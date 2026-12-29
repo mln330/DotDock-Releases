@@ -1,0 +1,66 @@
+{
+  "scope": "Full source-built offline DotDock current responsive renderer bench for LCDWiki ES3C35P N16R8. No live Dot credential or physical test.",
+  "source_commit": "fe8717b5df2360dfc5bb41fd13b828355394b38e",
+  "sdk": "v6.0.3",
+  "esptool": "5.7.0",
+  "app_descriptor_version": "0.5.1-45-g69fb426-dirty",
+  "board": "lcdwiki_es3c35p",
+  "renderer_graph": {
+    "overlay_sources": 3,
+    "abi_dependents": 2,
+    "duplicate_sources": 0
+  },
+  "flash_bytes": 16777216,
+  "flash_mode": "dio",
+  "flash_frequency": "80m",
+  "elf_sha256": "c7a470b0b5c112166e2bed63900d245510755edee00bae161f62b76ef05095c6",
+  "map_sha256": "29975693abc3bb4e78d9fc81e23134f6ea383d7fc7769b2244b1d6740f54dbf7",
+  "image_sha256": "8c605364b048108aeff2a00257f46cdc0d5d7c932f25387231c36c922287098f",
+  "regions": [
+    {
+      "name": "bootloader",
+      "offset": 0,
+      "size": 22112,
+      "sha256": "13a1581cfedf580b74f1e4a3953414d508162591cfea8ab28ebb957141da8e7b"
+    },
+    {
+      "name": "partition-table",
+      "offset": 32768,
+      "size": 3072,
+      "sha256": "b36c4bd8a170942f37688a3bf5cee8c1420f32b52ae4949b9e56696c2f1c659a"
+    },
+    {
+      "name": "ota-data",
+      "offset": 61440,
+      "size": 8192,
+      "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+    },
+    {
+      "name": "app",
+      "offset": 131072,
+      "size": 4133664,
+      "sha256": "00d65e455485d688d91a1440964f2952bde51a68c5f2313bf05808c2823c9df3"
+    },
+    {
+      "name": "glyphs",
+      "offset": 9568256,
+      "size": 1122585,
+      "sha256": "f6a697dd9906e92b120e1acc297145f9061ef2837de78f278efff17447c699c7"
+    },
+    {
+      "name": "fonts",
+      "offset": 13828096,
+      "size": 2431464,
+      "sha256": "31a8b3c52765060178a057687973f66f59f6ff04d928477fa86cd6fb338ffe2f"
+    }
+  ],
+  "app_partition_bytes": 4718592,
+  "app_free_bytes": 584928,
+  "static_dram_data_bytes": 20916,
+  "static_dram_bss_bytes": 25000,
+  "iram_text_bytes": 94159,
+  "known_owner_literal_matches": 0,
+  "physical_boot": false,
+  "physical_pairing": false,
+  "physical_release_ready": false
+}

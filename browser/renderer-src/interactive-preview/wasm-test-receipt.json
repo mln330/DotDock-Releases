@@ -1,0 +1,14 @@
+{
+  "checks": 22,
+  "network": false,
+  "hashes": {
+    "insert-before": "0477d0f861e08d416381793d05a044a741feb62d42b73e0aa7875a6ee1726509",
+    "insert-adjusted": "c4adc557e6856a5167d80a841eeee90461b86742bd2dac747b57c9be8813c2c0",
+    "insert-two-adjustments": "5cc7b8e470ee06f06a547503b385e70aa4f95591350027dd123aadd55fabe467",
+    "insert-preserved": "5cc7b8e470ee06f06a547503b385e70aa4f95591350027dd123aadd55fabe467",
+    "insert-cosmetic-reset": "5c432f989e14cc04b7adbf4ecaba0bad651fd1a758bd4a4c0ae7c8ddd33a6918",
+    "insert-changed-definition-reset": "0477d0f861e08d416381793d05a044a741feb62d42b73e0aa7875a6ee1726509",
+    "recipe-before": "29524f1151b9e6a845dfda8b3700b201090dc297408db49fbd2e892e7b2815f5",
+    "recipe-adjusted": "9bfe136dfe3342d0f07123a892e7aa411e4321467415975fce761a124a4c0d56"
+  }
+}

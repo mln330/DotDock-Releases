@@ -1,0 +1,16 @@
+{
+  "iterations": 84,
+  "postWarmupIterations": 72,
+  "hostPresentationMs": {
+    "median": 5.4,
+    "p95": 16.488,
+    "max": 22.626
+  },
+  "wasmLinearMemoryBytes": {
+    "warm": 18153472,
+    "peak": 18153472
+  },
+  "networkCalls": 0,
+  "maximumLineCharts": 8,
+  "maximumPointsPerChart": 8
+}

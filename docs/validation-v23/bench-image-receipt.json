@@ -1,0 +1,22 @@
+{
+  "scope": "Offline ESP32-S3 LCDWiki ES3C35P N16R8 bench candidate; not connected-Dot or production firmware.",
+  "idf": "v6.0.3",
+  "esptool": "5.7.0",
+  "flash_bytes": 16777216,
+  "flash_mode": "dio",
+  "flash_frequency": "80m",
+  "elf_sha256": "9ecc43433e0d3f20acc8ed8e52d85c2d3fbea83e003039bafd2e1f669fbcdb66",
+  "map_sha256": "d5ec28dc15d8b56e664464b34fc2e1fdef0e6b3a81a1aabc116264370557b129",
+  "image_sha256": "4c4c905b42fdcc2f036a724ac2f725f36c258a8f5535a0e27733aa68e093bf6a",
+  "regions": [
+    {"name":"bootloader","offset":0,"size":22112,"sha256":"7e76e5734158da6c72e8b9ca4ecb882df8fa35058e5f6b650586346c715fc091"},
+    {"name":"partition-table","offset":32768,"size":3072,"sha256":"b36c4bd8a170942f37688a3bf5cee8c1420f32b52ae4949b9e56696c2f1c659a"},
+    {"name":"ota-data","offset":61440,"size":8192,"sha256":"7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"},
+    {"name":"app","offset":131072,"size":4133104,"sha256":"0023d78395fd437d9a8a6902bf1e382d24d1ce5341cd35e3a403457ecfff6ea7"},
+    {"name":"glyphs","offset":9568256,"size":1122585,"sha256":"f6a697dd9906e92b120e1acc297145f9061ef2837de78f278efff17447c699c7"},
+    {"name":"fonts","offset":13828096,"size":2431464,"sha256":"31a8b3c52765060178a057687973f66f59f6ff04d928477fa86cd6fb338ffe2f"}
+  ],
+  "physical_boot": false,
+  "physical_pairing": false,
+  "physical_release_ready": false
+}

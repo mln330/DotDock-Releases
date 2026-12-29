@@ -1,0 +1,61 @@
+{
+  "source_commit": "e24b88f1651203f343d4aa2e1bb68e8504a30d98",
+  "sdk": "ESP-IDF v6.0.3",
+  "flags": {
+    "DOTDOCK_HEADLESS": "ON",
+    "DOTDOCK_HEADLESS_USB_BRIDGE": "ON"
+  },
+  "physical_hardware_tested": false,
+  "target_link_tested": true,
+  "app_partition_bytes": 4063232,
+  "targets": {
+    "ESP32-4MB": {
+      "manifest": {
+        "bootloader/bootloader.bin": {
+          "bytes": 26240,
+          "sha256": "6f68a0fd09ee6d4632b4b4d53c6f723a1b3b231264c795348b710ef6333fd4d5"
+        },
+        "partition_table/partition-table.bin": {
+          "bytes": 3072,
+          "sha256": "1d96127072ec814fe820dbc0c3d3d0c94cbd4c739d2ba5251419fc09bcd1d731"
+        },
+        "dotdock_headless.bin": {
+          "bytes": 1466336,
+          "sha256": "4ba2bcffeedfe842b10be497b064bbf399d55df4ecfc075f3f85571e5e504936"
+        },
+        "flash_args": {
+          "bytes": 156,
+          "sha256": "39cc0274e92f13bd0d25a0104bea2033ab7b2e88ef69e2aabfd99a0236f49944"
+        }
+      },
+      "app_slot_free_bytes": 2596896,
+      "elf_sha256": "6e684923380d64e3ad407118f810e85648dedb7b9482e7a43c4f55d6abc0bf90",
+      "map_sha256": "7dd304949bd3ef675fd72861cd892a2be0c905fc4aca315e190c41edb28eced4",
+      "app_descriptor": "e24b88f-dirty"
+    },
+    "ESP32-S3-8MB": {
+      "manifest": {
+        "bootloader/bootloader.bin": {
+          "bytes": 21184,
+          "sha256": "9aab0766bacbcbdd3f61a0b7d184623e9b1fb1135f9f0e2b5589e469efa2708a"
+        },
+        "partition_table/partition-table.bin": {
+          "bytes": 3072,
+          "sha256": "1d96127072ec814fe820dbc0c3d3d0c94cbd4c739d2ba5251419fc09bcd1d731"
+        },
+        "dotdock_headless.bin": {
+          "bytes": 1455952,
+          "sha256": "97ae82607fef80af74d8e8bc47b35a364609ac7059f8ba7df01128eb4b5095ff"
+        },
+        "flash_args": {
+          "bytes": 153,
+          "sha256": "3f7fb917c5c4273eb3be8bb063ec9043a78a6d9de5bc649dcd0e1abb46b5bbac"
+        }
+      },
+      "app_slot_free_bytes": 2607280,
+      "elf_sha256": "0f7b6dfe7a070cc58cf1ec87dd4b30490332d7ada4a14e3b394237d4fcbc7a65",
+      "map_sha256": "ddf311b78a02151be7663b9994561f307557f74e54f7c1e7617eeae507003bee",
+      "app_descriptor": "e24b88f"
+    }
+  }
+}

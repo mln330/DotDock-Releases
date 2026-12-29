@@ -1,0 +1,77 @@
+# Structure follows boards/waveshare_esp32_s3_touch_amoled_1_75c/board_peripherals.yaml
+# (itself adapted from ESP-Claw, Apache-2.0, Copyright Espressif Systems --
+# see docs/references.md). Pins from LCDwiki's pin table
+# (https://www.lcdwiki.com/zh/3.5inch_ESP32-S3_Display, "ESP32引脚分配")
+# cross-checked against xiaozhi-esp32's main/boards/lcdwiki-es3c35p/config.h
+# (MIT, https://github.com/78/xiaozhi-esp32). See
+# docs/hardware/lcdwiki_es3c35p.md.
+version: 1.0.0
+# Peripherals Configuration for LCDwiki ES3C35P
+
+peripherals:
+  # Shared I2C bus: ES8311 codec (0x18) and the ST77922's built-in touch
+  # controller (0x55), plus the external 4-pin I2C header.
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 38
+        scl: 39
+      enable_internal_pullup: true
+
+  # I2S port 0, full duplex to the ES8311: DOUT -> codec DSDIN (speaker),
+  # DIN <- codec ASDOUT (the analog MEMS mic goes through the ES8311 ADC).
+  - name: i2s_audio_out
+    type: i2s
+    role: master
+    format: std-out
+    config: &i2s0_config
+      port: 0
+      sample_rate_hz: 16000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_bit_width: I2S_SLOT_BIT_WIDTH_AUTO
+      slot_mode: I2S_SLOT_MODE_STEREO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      pins:
+        mclk: 17
+        bclk: 18
+        ws: 21
+        dout: 15
+        din: 16
+
+  - name: i2s_audio_in
+    type: i2s
+    role: master
+    format: std-in
+    config: *i2s0_config
+
+  # ST77922 QSPI display. max_transfer_sz covers 80 lines of 320 px RGB565
+  # (51200 bytes, the size xiaozhi uses); Wisp's draw buffers are smaller.
+  - name: spi_display
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        data0_io_num: 11
+        data1_io_num: 13
+        data2_io_num: 14
+        data3_io_num: 9
+        sclk_io_num: 12
+        max_transfer_sz: 51200
+
+  # Speaker amplifier (FM8002E) enable: ACTIVE LOW on this board (LCDwiki:
+  # "IO1 音频使能信号，低电平使能，高电平禁止"; xiaozhi passes
+  # pa_inverted=true). Starts high = amplifier off; audio_dac binds it as
+  # its pa_name with active_level 0.
+  - name: gpio_pa_control
+    type: gpio
+    role: io
+    config:
+      pin: 1
+      mode: GPIO_MODE_OUTPUT
+      default_level: 1

@@ -1,0 +1,22 @@
+{
+  "config_version": 1,
+  "provider": {
+    "interface_version": 1,
+    "kind": "sites-mcp",
+    "origin": "https://your-dot-relay.invalid",
+    "pairing_state": "unpaired",
+    "credential_reference": null
+  },
+  "presentation": {
+    "display_name": "Dot",
+    "avatar": "eyes",
+    "theme": "graphite-teal",
+    "accent": "#73BDB1"
+  },
+  "capabilities": {
+    "private_cards": true,
+    "remote_code": false,
+    "device_actions": false,
+    "voice": false
+  }
+}

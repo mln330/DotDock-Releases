@@ -1,0 +1,108 @@
+{
+  "scope": "Host WASM C++ LVGL 320x480 renderer + strict relay schema function. No model calls; data synthetic; no real ESP32, microphone, Wi-Fi, cloud bridge, or hardware timings measured.",
+  "wasmSha256": "706eea2be70f6c2c24153083da9cc4f4c795a7c74aaaea8d419fbe9458e54839",
+  "host": "v24.24.0",
+  "initModuleMs": 10.430706,
+  "initUiMs": 40.319154,
+  "designs": 24,
+  "successfulThemeRenders": 48,
+  "fails": [],
+  "invalidResults": [
+    {
+      "label": "arbitrary HTML",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "external URL",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "invalid chart high",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "invalid chart negative",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "invalid chart floats",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "unexpected key",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "unknown icon",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "invalid view identifier",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "oversized title",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "oversized chart",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "unsupported line graph",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "missing chart label",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "unsupported version",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "attempt action",
+      "server": false,
+      "native": 0
+    },
+    {
+      "label": "duplicate raw version",
+      "server": "JSON object validator cannot see duplicate members",
+      "native": 0
+    }
+  ],
+  "soak": {
+    "iterations": 512,
+    "failures": [],
+    "wholeView": {
+      "n": 496,
+      "p50_ms": 5.908814999999777,
+      "p95_ms": 11.012550000000374,
+      "p99_ms": 15.731746999999814,
+      "max_ms": 58.51360999999997
+    },
+    "modelValidationAndWidgetConstruction": {
+      "n": 496,
+      "p50_ms": 3.4638419999996586,
+      "p95_ms": 8.83495000000039,
+      "p99_ms": 11.789408000000094,
+      "max_ms": 20.3423829999997
+    },
+    "heapInitial": 18153472,
+    "heapFinal": 18153472
+  },
+  "egress": 0
+}

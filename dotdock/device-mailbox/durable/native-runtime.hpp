@@ -1,0 +1,44 @@
+#pragma once
+#include "native-esp-adapter.hpp"
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST)
+#include "esp-native-frame.hpp"
+#endif
+namespace wisp::shell {class DotDockHome;}
+namespace ddprod {
+// Physical-panel runtime. Its storage handle must already be initialized
+// protected, verified by the hardware boot policy. No raw LAN/USB data sink.
+// A separate owner-private encrypted viewer is required for screenless boards.
+class NativeRuntime {
+ NvsStore storage_;DurableLink link_;TrustedTime time_;std::string origin_;
+ IdleViewScope idleScope_=IdleViewScope::Disabled;
+ std::shared_ptr<EspHttpsSession> https_;Transport transport_;Enrollment enrollment_;DurableDeviceClient client_;
+ uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;
+ public:
+ NativeRuntime(nvs_handle_t,bool verifiedProtected,std::string_view origin,TrustedTime);
+ NativeRuntime(ProtectedStore& protectedStorage,std::string_view origin,TrustedTime,
+               std::string_view approvedProtectedWorkOrigin={},bool dashboardEnabled=false);
+ bool restore();bool beginUnlink();bool unlinkPending()const{return link_.unlinkPending();}bool unlinkWriteFailed()const{return unlinkWriteFailed_;}bool canChangeOrigin(){const auto s=enrollment_.step();return !unlinkWriteFailed_&&(s==EnrollmentStep::Idle||s==EnrollmentStep::Failed)&&link_.canEnroll();}bool startEnrollment();std::string offer()const;std::string_view compareCode()const;
+ bool compare(std::string_view);void cancelEnrollment();EnrollmentStep enrollmentStep()const;
+ bool pushToTalk();
+ bool nativeAudioEnabled()const{return idleScope_==IdleViewScope::ProtectedWorkOnly||idleScope_==IdleViewScope::ProtectedDashboard;}
+ bool submitNativeAudio(std::span<uint8_t> wav);
+ bool fetchNativePlayback(std::vector<uint8_t>& pcm);
+ // Caller renders only into a verified private display sink. Poll returns
+ // the authenticated, schema-validated native view, never any raw key.
+ bool tick(std::string& view);
+ bool renderPublicVoice(wisp::shell::DotDockHome&,std::string_view);
+ bool renderPrivate(wisp::shell::DotDockHome&,std::string_view,bool privateSinkVerified);
+ bool renderedVoice();
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST)
+ bool beginNativeFrame(EspFrameSession&);
+ bool beginMirrorFrame(EspFrameSession&,uint64_t expires,bool talk);
+ bool pollMirror(MirrorCommand&);
+ bool finishNativeFrame(EspFrameSession&,FramePacket&);
+ bool publishNativeFrame(const FramePacket&);
+#endif
+ bool isLinked()const;
+ std::string linkedBox()const;
+ bool waitingVoice()const{return waitingVoice_;}
+ bool takeStatusDenied(){const bool denied=statusDenied_||(client_.takeStatusDenied()&&nativeAudioEnabled());statusDenied_=false;if(denied){workExpires_=0;dashboardShown_=false;}return denied;}
+};
+}

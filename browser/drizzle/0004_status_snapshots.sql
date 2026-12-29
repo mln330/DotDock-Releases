@@ -1,0 +1,1 @@
+CREATE TABLE dot_status_snapshots(scope TEXT PRIMARY KEY,owner_hash TEXT NOT NULL,published_ms INTEGER NOT NULL,expires_ms INTEGER NOT NULL,iv TEXT NOT NULL,ciphertext TEXT NOT NULL,CHECK(length(scope)=32),CHECK(length(owner_hash)=64),CHECK(expires_ms>published_ms),CHECK(length(iv)=16),CHECK(length(ciphertext)<=9200));

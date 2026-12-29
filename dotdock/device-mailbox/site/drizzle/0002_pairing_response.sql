@@ -1,0 +1,1 @@
+ALTER TABLE pairing ADD COLUMN public_response TEXT NOT NULL DEFAULT '';

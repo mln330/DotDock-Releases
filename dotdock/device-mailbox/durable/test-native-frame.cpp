@@ -1,0 +1,6 @@
+#include "native-frame.hpp"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+using namespace ddprod;
+int main(int argc,char** argv){std::vector<uint8_t> packet;NativeFrameCapture c;auto add=[&](std::span<const uint8_t> b){packet.insert(packet.end(),b.begin(),b.end());return true;};assert(c.begin(add));std::array<uint8_t,FrameBandBytes> tile{};for(unsigned y=0;y<FrameBands;++y){for(unsigned i=0;i<tile.size();i+=2){tile[i]=uint8_t(y);tile[i+1]=uint8_t(255-y);}assert(c.band(0,y*FrameRows,FrameWidth,FrameRows,tile));}assert(c.complete()&&c.size()==packet.size()&&packet.size()<4096);assert(argc==2);std::ofstream o(argv[1],std::ios::binary);o.write(reinterpret_cast<const char*>(packet.data()),packet.size());o.close();assert(c.begin(add));assert(c.band(0,0,FrameWidth,FrameRows,tile));assert(!c.band(0,0,FrameWidth,FrameRows,tile)&&!c.complete());assert(c.begin(add));assert(!c.band(1,0,FrameWidth,FrameRows,tile));assert(c.begin(add));for(unsigned i=0;i<tile.size();i+=2){tile[i]=uint8_t(i/2);tile[i+1]=uint8_t(i/512);}bool hit=false;for(unsigned y=0;y<FrameBands;++y)if(!c.band(0,y*FrameRows,FrameWidth,FrameRows,tile)){hit=true;break;}assert(hit&&!c.complete());std::cout<<"PASS actual native RGB565 band codec: full exact coverage, bounded compressed stream, duplicate/missing/out-of-bounds and cap failure. Synthetic pixels only.\n";}

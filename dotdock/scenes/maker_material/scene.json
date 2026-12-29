@@ -1,0 +1,38 @@
+{
+  "id": "maker_material",
+  "name": "Material Calculator",
+  "version": "1.0.0",
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "cost",
+      "description": "Calculate filament material cost in dollars",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "grams": {
+            "type": "number"
+          },
+          "price_per_kg": {
+            "type": "number"
+          }
+        }
+      },
+      "timeout_ms": 3000
+    },
+    {
+      "name": "convert",
+      "description": "Convert millimeters to inches",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "mm": {
+            "type": "number"
+          }
+        }
+      },
+      "timeout_ms": 3000
+    }
+  ],
+  "background": false
+}

@@ -1,0 +1,18 @@
+{
+  "scope": "actual native WebAssembly generic pair proof; historical CFP snapshot supplied by root, other data synthetic; no network",
+  "checks": 21,
+  "frames": {
+    "sports-historical": "fba6f9991bd14ce44fda8bbc8cf2f522b843682e1702345b7989db70d68c9fc1",
+    "sports-historical-scroll": "fba6f9991bd14ce44fda8bbc8cf2f522b843682e1702345b7989db70d68c9fc1",
+    "budget-pairs": "08e7af388e316308dddd2a83d57db121523e881a1c81b3d28e67bf32b5a1adb4",
+    "budget-pairs-scroll": "08e7af388e316308dddd2a83d57db121523e881a1c81b3d28e67bf32b5a1adb4",
+    "long-pair-wrap": "94bd129977b6c6181c45b3bd921509514b52005a2a689883455304e7f7a572f8",
+    "finance-regression": "7ade72e982607c76869a7d9af723decea45c4080e140b9912bbbada31953774b",
+    "workshop-regression": "302ebe68e974cbbbfac27b88e6fa99ace8022f1f963a6617123aa1cd59f7d183",
+    "calendar-regression": "82ea4a31c9997ed166ed9af418e34f4d787c96e5447df92b48cafb85112f9662",
+    "energy-regression": "fd29dc0a868421983d2273d2f21cf7bdaa3354767154bf1b5a524f43eede7b8d",
+    "weather-regression": "232510a29416b00bf67132f8779501cf3ced9452bd7eb942460669f45135c57e",
+    "calc-before": "0477d0f861e08d416381793d05a044a741feb62d42b73e0aa7875a6ee1726509",
+    "calc-after": "c4adc557e6856a5167d80a841eeee90461b86742bd2dac747b57c9be8813c2c0"
+  }
+}

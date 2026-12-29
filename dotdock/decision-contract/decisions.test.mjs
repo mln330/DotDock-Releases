@@ -1,0 +1,16 @@
+import {test} from "node:test";import assert from "node:assert/strict";import {DecisionRegistry} from "./decisions.mjs";
+const now=1000000;
+const sample={itemId:"case-color",kind:"action",question:"Which finish should I use?",options:[{id:"bronze",label:"Bronze"},{id:"graphite",label:"Graphite"}],ttlMs:60000};
+const setup=()=>{let r=new DecisionRegistry(),v=r.publish("ownerA",sample,now);return {r,v,s:{itemId:v.itemId,revision:v.revision,optionId:"bronze"}}};
+test("bounded two-choice request",()=>{const {v}=setup();assert.equal(v.options.length,2);assert.equal(v.state,"open")});
+test("reject one or five choices",()=>{const r=new DecisionRegistry();for(const options of [[sample.options[0]],Array.from({length:5},(_,i)=>({id:"a"+i,label:"Option "+i}))])assert.throws(()=>r.publish("ownerA",{...sample,options},now))});
+test("reject duplicate options",()=>assert.throws(()=>new DecisionRegistry().publish("ownerA",{...sample,options:[sample.options[0],sample.options[0]]},now)));
+test("reject action payload or URL",()=>{const r=new DecisionRegistry();assert.throws(()=>r.publish("ownerA",{...sample,options:[{id:"a",label:"A",command:"execute"},sample.options[1]]},now));assert.throws(()=>r.publish("ownerA",{...sample,question:"https://example.org"},now))});
+test("same owner queues single answer",()=>{const {r,s}=setup();assert.equal(r.submit("ownerA",s,now).state,"queued");assert.equal(r.view("ownerA",s.itemId,now).state,"queued")});
+test("foreign owner cannot read or submit",()=>{const {r,s}=setup();assert.equal(r.view("ownerB",s.itemId,now),null);assert.equal(r.submit("ownerB",s,now).state,"denied")});
+test("expired choice rejects",()=>{const {r,s}=setup();assert.equal(r.submit("ownerA",s,now+60000).state,"denied")});
+test("unknown option rejects",()=>{const {r,s}=setup();assert.equal(r.submit("ownerA",{...s,optionId:"other"},now).state,"denied")});
+test("duplicate tap idempotent, different answer rejects",()=>{const {r,s}=setup();const a=r.submit("ownerA",s,now);assert.deepEqual(r.submit("ownerA",s,now),a);assert.equal(r.submit("ownerA",{...s,optionId:"graphite"},now).state,"denied")});
+test("changed options invalidate old revision",()=>{const {r,s}=setup();r.publish("ownerA",{...sample,question:"Which finish do you prefer?"},now+1);assert.equal(r.submit("ownerA",s,now+1).state,"denied")});
+test("unchanged snapshot preserves queued selection and revision",()=>{const {r,s}=setup();r.submit("ownerA",s,now);const v=r.publish("ownerA",sample,now+1);assert.equal(v.revision,s.revision);assert.equal(v.state,"queued")});
+test("review required before received state",()=>{const {r,s}=setup();r.submit("ownerA",s,now);let c=r.claim("ownerA",s.itemId,now);assert.equal(c.optionId,s.optionId);assert.equal(r.claim("ownerA",s.itemId,now),null);assert.equal(r.acknowledge("ownerB",c,now),false);assert.equal(r.acknowledge("ownerA",{...c,receipt:"fake"},now),false);assert.equal(r.acknowledge("ownerA",c,now),true);assert.equal(r.view("ownerA",s.itemId,now).state,"received")});

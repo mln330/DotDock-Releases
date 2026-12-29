@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import {createHmac,randomBytes} from 'node:crypto';
+import {makePairedSubscription,makePairedCallbackJob,sealEventSecret,openEventSecret,signPairedJob,verifyPairedReceipt} from './paired-event-dispatch.mjs';
+const now=1800000000000,c={mode:'synthetic',scope:'a'.repeat(32),owner:'b'.repeat(64),expires:now+120000},box='c'.repeat(32),key='d'.repeat(64),wrap='e'.repeat(64);
+const secret=randomBytes(32),url='https://connectors.api.openai.com/events/fixture-opaque?x=1',delivery={mode:'webhook',url,secret:'whsec_'+secret.toString('base64')};
+const params={name:'dotdock.request_ready',arguments:{},delivery};
+const sub=await makePairedSubscription(c,box,params,now);
+for(const bad of ['http://connectors.api.openai.com/events/a','https://connectors.api.openai.com.evil.test/events/a','https://connectors.api.openai.com:444/events/a','https://x@connectors.api.openai.com/events/a','https://connectors.api.openai.com/events/a#fragment','https://127.0.0.1/events/a'])await assert.rejects(makePairedSubscription(c,box,{...params,delivery:{...delivery,url:bad}},now));
+await assert.rejects(makePairedSubscription(c,box,{...params,arguments:{box}},now));
+const stored=await sealEventSecret(wrap,c,box,'subscription',sub.subscription,sub.expires,sub);
+assert(!JSON.stringify(stored).includes(sub.secret));assert.deepEqual(await openEventSecret(wrap,c,box,'subscription',sub.subscription,sub.expires,stored.iv,stored.ciphertext),sub);
+await assert.rejects(openEventSecret(wrap,c,'f'.repeat(32),'subscription',sub.subscription,sub.expires,stored.iv,stored.ciphertext));
+const v=await makePairedCallbackJob(c,box,sub,'verification',now);
+const verifyJob=(j)=>{const b=Buffer.from(j.payload.bodyB64,'base64'),h=j.payload.headers;assert.equal(h['Content-Length'],String(b.length));assert.equal(h['webhook-signature'],'v1,'+createHmac('sha256',secret).update(h['webhook-id']+'.'+h['webhook-timestamp']+'.').update(b).digest('base64'));assert(!JSON.stringify(j.payload).includes(sub.secret));return JSON.parse(b)};
+assert.equal(verifyJob(v).challenge,v.challenge);
+const signed=await signPairedJob(key,v.payload);assert.equal(signed.tag,createHmac('sha256',Buffer.from(key,'hex')).update('dd-paired-job-v1\0'+signed.raw).digest('hex'));
+function receipt(j,extra={}){const x=j.payload,raw=JSON.stringify({version:1,owner:x.owner,scope:x.scope,box:x.box,id:x.id,nonce:x.nonce,expires:x.expires,status:200,contentType:'application/json',bodyB64:Buffer.from(JSON.stringify({challenge:j.challenge})).toString('base64'),...extra});return {raw,tag:createHmac('sha256',Buffer.from(key,'hex')).update('dd-paired-receipt-v1\0'+raw).digest('hex')}}
+assert.equal((await verifyPairedReceipt(key,v.payload,receipt(v),now+150,v.challenge)).status,200);
+for(const extra of [{box:'a'.repeat(32)},{owner:'f'.repeat(64)},{nonce:'1'.repeat(32)},{status:302},{bodyB64:Buffer.from('{"challenge":"fake"}').toString('base64')},{contentType:'text/html'}])await assert.rejects(verifyPairedReceipt(key,v.payload,receipt(v,extra),now+150,v.challenge));
+await assert.rejects(verifyPairedReceipt(key,v.payload,receipt(v),v.payload.expires,v.challenge));
+const row={scope:c.scope,owner_scope:c.owner,box,request_id:'f'.repeat(32),event_id:'evt_'+'0'.repeat(32),created_ms:now,expires:now+120000,state:'pending'};
+const event=await makePairedCallbackJob(c,box,sub,'event',now+100,row);assert.deepEqual(verifyJob(event).data,{request_id:row.request_id,box});
+await assert.rejects(makePairedCallbackJob(c,box,sub,'event',now,{...row,box:'0'.repeat(32)}));await assert.rejects(makePairedCallbackJob(c,box,sub,'event',now,{...row,state:'dead'}));
+console.log('PASS synthetic paired callback cryptography: genuine-shaped signed challenge/event bytes, exact owner/scope/box/job binding, encrypted secret, invalid destination and receipt rejection. No external callback or trusted-device acceptance.');

@@ -1,0 +1,4 @@
+875bb654309bbc918c96ed207d77ed048970db1ab949d8beee7b85a5b24fb516  browser/dist/dotdock-renderer-v23.mjs
+74dcd6fa16c76ade79f00c426e23dfc39728e0c9e05a6255f796837357ade49c  browser/dist/dotdock-renderer-v23.wasm
+999f3e5c93d09a8937255225c6e8394b7aa9152b200588293191e5a4d2fad22d  boards/lcdwiki_es3c35p/partitions.csv
+1cb9386d185fe5e02334b47d16742a468589a02b3a8f66730367026a9589c7a9  boards/lcdwiki_es3c35p/sdkconfig.defaults.board

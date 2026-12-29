@@ -1,0 +1,34 @@
+# Board-specific sdkconfig defaults for the LCDwiki ES3C35P
+# (ESP32-S3 N16R8 module: 16 MB QSPI flash + 8 MB octal PSRAM, per
+# LCDwiki's spec table "8M OPI PSRAM + 16M QSPI Flash (N16R8)").
+# `idf.py bmgr -b lcdwiki_es3c35p` merges this file into
+# components/gen_bmgr_codes/board_manager.defaults. Like every sdkconfig
+# defaults file it only applies to a new sdkconfig: delete the sdkconfig
+# after changing it.
+
+# Flash: QIO, 80 MHz, 16 MB.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../boards/lcdwiki_es3c35p/partitions.csv"
+
+# External octal PSRAM, 80 MHz, usable via malloc().
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+# No XIP from PSRAM and no flash auto-suspend, as on the 1.75C: the flash
+# chip on this module has not been identified yet, and auto-suspend on a
+# chip ESP-IDF does not accept asserts at boot. Without XIP the cache is
+# disabled during flash erase/write (UI stalls during OTA/LittleFS
+# writes, but mapped fonts/glyphs reads stay correct). Revisit after
+# reading the flash ID at boot (docs/hardware/lcdwiki_es3c35p.md).
+# CONFIG_SPIRAM_XIP_FROM_PSRAM is not set
+# CONFIG_SPI_FLASH_AUTO_SUSPEND is not set
+
+# Console over the native USB-Serial-JTAG (the USB-C port; the UART0
+# header needs an external adapter).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

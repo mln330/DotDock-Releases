@@ -1,0 +1,22 @@
+{
+  "id": "maker_timer",
+  "name": "Maker Timer",
+  "version": "1.0.0",
+  "schema_version": 1,
+  "tools": [
+    {
+      "name": "start",
+      "description": "Start a workshop reminder timer in seconds",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "timeout_ms": 3000
+    }
+  ],
+  "background": true
+}

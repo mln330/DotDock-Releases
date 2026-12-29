@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "view_id": "sample-exampleville-forecast-20261222",
+  "title": "Exampleville weather",
+  "nodes": [
+    {"type":"hero","icon":"partly","label":"Mostly sunny","value":"36°F","detail":"Dec 22 / 3:28 PM PT"},
+    {"type":"rows","children":[
+      {"type":"row","icon":"rain","label":"Tue 22 Shwr","primary":"H 38°","secondary":"L 34°"},
+      {"type":"row","icon":"rain","label":"Wed 23 Rain","primary":"H 45°","secondary":"L 42°"},
+      {"type":"row","icon":"rain","label":"Thu 24 Shwrs","primary":"H 46°","secondary":"L 39°"},
+      {"type":"row","icon":"rain","label":"Fri 25 Rain","primary":"H 48°","secondary":"L 35°"},
+      {"type":"row","icon":"rain","label":"Sat 26 Shwrs","primary":"H 49°","secondary":"L 42°"}
+    ]}
+  ]
+}

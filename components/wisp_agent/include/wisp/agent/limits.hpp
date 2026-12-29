@@ -1,0 +1,75 @@
+#pragma once
+
+// The agent's fixed limits (agent-core spec 3-6). Tests refer
+// to these constants instead of repeating the numbers.
+
+#include <cstddef>
+#include <cstdint>
+
+namespace wisp::agent {
+
+// A turn: at most this many tool calls, and this long in all, by default;
+// App passes the values set in Settings (core::SystemSettings'
+// agent_max_steps and agent_turn_min, whose defaults these must equal).
+inline constexpr uint32_t kMaxSteps = 60;
+inline constexpr uint32_t kTurnMs = 900000;
+// A model stream with no new bytes for this long is aborted.
+inline constexpr uint32_t kStallMs = 60000;
+// A user message, counted in Unicode code points.
+inline constexpr size_t kMaxUserChars = 4000;
+// Messages waiting behind the running turn; more are refused as busy.
+inline constexpr size_t kMaxQueued = 1;
+
+// Context: every tool result in the history is cut to this many bytes.
+inline constexpr size_t kToolResultKeepBytes = 4096;
+inline constexpr uint32_t kDefaultContextWindow = 65536;
+// Compress past this share of the window, down to the target share,
+// never touching the most recent turns.
+inline constexpr uint32_t kCompressPercent = 75;
+inline constexpr uint32_t kCompressTargetPercent = 40;
+inline constexpr uint32_t kKeepRecentTurns = 2;
+
+// An unanswered confirmation dialog counts as a refusal after this long.
+inline constexpr uint32_t kConfirmMs = 30000;
+
+// The settle wait and ui.tree's size (kSettleQuietMs, kSettleMaxMs,
+// kTreeMaxChars, kTreeKeepEnds) belong to the scene layer that measures
+// them: wisp/scene/ui_inspector.hpp.
+
+// WS tool summaries: args and result cut to this many characters.
+inline constexpr size_t kSummaryChars = 200;
+
+// Conversation files: archives kept, and the size of current.jsonl past
+// which the next user message starts a new conversation.
+inline constexpr uint32_t kArchivesKept = 5;
+inline constexpr uint64_t kRolloverBytes = 1024 * 1024;
+
+// Tool limits.
+inline constexpr size_t kReadMaxBytes = 65536;
+inline constexpr size_t kDataReadMaxBytes = 16384;
+inline constexpr size_t kLogsMax = 100;
+inline constexpr uint32_t kEvalMs = 200;
+// The install check reports at most this many W and E log lines each.
+inline constexpr size_t kCheckLogsPerLevel = 20;
+
+// http.fetch (agent-tools spec 3.1, 3.4): the registered tool timeout
+// (the longest a request's own timeout_ms may be, plus margin), and the
+// request-level default and range duplicated here because they are
+// numbers the schema and the tool both need, not AgentHttpLimits'
+// (net::AgentHttpLimits caps what SceneHttp accepts; these are the
+// defaults http.fetch itself applies before that).
+inline constexpr uint32_t kHttpFetchToolMs = 125000;
+inline constexpr uint32_t kHttpDefaultTimeoutMs = 30000;
+inline constexpr uint32_t kHttpMinTimeoutMs = 1000;
+inline constexpr uint32_t kHttpMaxTimeoutMs = 120000;
+inline constexpr size_t kHttpDefaultMaxBytes = 16384;
+inline constexpr size_t kHttpMaxMaxBytes = 65536;
+
+// lua.run (agent-tools spec 4.1, 4.3): the registered tool timeout (the
+// longest run plus margin), and the defaults of timeout_ms and memory_kb.
+// Their ranges are scene::SceneRuntime::run_lua()'s (kLuaRun*).
+inline constexpr uint32_t kLuaRunToolMs = 305000;
+inline constexpr uint32_t kLuaRunDefaultTimeoutMs = 30000;
+inline constexpr uint32_t kLuaRunDefaultMemoryKb = 1024;
+
+}  // namespace wisp::agent

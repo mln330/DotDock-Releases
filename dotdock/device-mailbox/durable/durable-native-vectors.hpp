@@ -1,0 +1,4 @@
+#pragma once
+constexpr const char *proof_read="c914e0e68a500c8dffe37318551c28c11844606007a07c22d56fdd5e4c9046b8";
+constexpr const char *proof_req="1334bd683ed5242f7d597c8c3d10e50260b20623bff2025feea36564fc532482";
+constexpr const char *proof_reply="dd97f7df58e2aa876942122edcf4e0dcca89cbcb05821f14580b502d4025590e";
