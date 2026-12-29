@@ -2,7 +2,7 @@
 Only exact event-bound public-info recordings may be claimed. Keys remain in
 this managed private workspace, never transmitted to phone/device/browser.
 """
-import hashlib,hmac,json,os,sys,secrets,urllib.request,urllib.parse,http.client,ssl,time
+import hashlib,hmac,json,os,sys,secrets,urllib.request,urllib.parse,http.client,ssl,time,select
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from dataclasses import dataclass
@@ -65,13 +65,15 @@ class Worker:
             v,state=self.context(b.device,b.request);return v==b and state=='claimed'
         except Exception:return False
     def claim(self,box,request):
+        result,_=self.claim_bound(box,request);return result
+    def claim_bound(self,box,request):
         self.stage='claim_context';b,state=self.context(box,request)
         if state!='uploaded':raise ValueError('already claimed')
         # Model initialization uses only local public weights, never the recording.
         # Overlap it with the unchanged claim and mandatory revocation checks.
         with ThreadPoolExecutor(max_workers=1) as pool:
             model=pool.submit(timed_recognizer)
-            return self._claim_bound(b,model)
+            return self._claim_bound(b,model),b
     def _claim_bound(self,b,model):
         box,request=b.device,b.request
         self.stage='claim_cipher';started=time.perf_counter()
@@ -96,9 +98,9 @@ class Worker:
             # retry hint on the same exact event. Never re-claim or invent speech.
             return {'box':box,'request_id':request,'recognized':bool(text),'text':text if text else None,'expires':b.expires}
         finally:plain[:]=b'\0'*len(plain)
-    def audio(self,box,request,spoken,expected):
+    def audio(self,box,request,spoken,expected,exact_binding=None):
         self.stage='audio_context';b,state=self.context(box,request)
-        if state!='claimed' or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
+        if state!='claimed' or (exact_binding is not None and b!=exact_binding) or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
         self.stage='tts';t=time.perf_counter();out=speak(spoken);decode(out);timing('TTS local',t);digest=hashlib.sha256(out).hexdigest()
         self.stage='post_tts_guard'
         if not self.active(b):raise ValueError('revoked')
@@ -111,14 +113,54 @@ class Worker:
         timing('HTTP audio complete',started)
         if x!={'ready':True}:raise ValueError('audio failed')
         return x
+def read_message(deadline):
+    # Two separate newline-terminated messages, each bounded and deadline
+    # guarded. Never consume scripts, pipelined commands or arbitrary stdin.
+    fd=sys.stdin.fileno();buf=bytearray()
+    try:
+        while len(buf)<8193:
+            remaining=deadline-time.monotonic()
+            if remaining<=0 or not select.select([fd],[],[],remaining)[0]:raise ValueError('deadline')
+            block=os.read(fd,min(8193-len(buf),8193))
+            if not block:raise ValueError('eof')
+            buf.extend(block)
+            if b'\n' in buf:
+                if buf[-1]!=10 or buf.count(b'\n')!=1:raise ValueError('framing')
+                value=json.loads(buf)
+                if not isinstance(value,dict):raise ValueError('object')
+                return value
+        raise ValueError('message size')
+    finally:buf[:]=b'\0'*len(buf)
+def duplex(w):
+    # One process, one claim, one answer. It cannot serve a second event or
+    # wait indefinitely. The owner-scoped publish must succeed independently
+    # before the caller sends the audio line; server audio route validates it.
+    started=time.perf_counter()
+    w.stage='duplex_input';a=read_message(time.monotonic()+10)
+    if set(a)!=set(('box','request_id')):raise ValueError('claim fields')
+    claimed,b=w.claim_bound(a['box'],a['request_id'])
+    print(json.dumps(claimed),flush=True);del claimed,a
+    # Leave the same exact HTTPS session idle, retaining no raw speech.
+    # Never reconnect/retry after an ambiguous POST outcome.
+    w.stage='duplex_answer';waited=time.perf_counter()
+    remaining=max(0,(b.expires-millis())/1000)
+    a=read_message(time.monotonic()+min(110,remaining))
+    timing('answer handoff wait',waited)
+    if set(a)!=set(('box','request_id','spoken','spoken_digest')) or a['box']!=b.device or a['request_id']!=b.request or not hexstr(a['spoken_digest'],64) or not isinstance(a['spoken'],str) or millis()>=b.expires:raise ValueError('exact reply fields')
+    x=w.audio(b.device,b.request,a['spoken'],a['spoken_digest'],exact_binding=b)
+    timing('duplex total',started)
+    return x
 def main():
-    if len(sys.argv)!=3 or sys.argv[1] not in ('claim','audio'):return 2
+    if len(sys.argv)!=3 or sys.argv[1] not in ('claim','audio','duplex'):return 2
     w=None
     try:
         p=Path(sys.argv[2]);st=p.stat()
         if st.st_mode & 0o077 or st.st_size>12000:raise ValueError('permissions')
-        w=Worker(json.loads(p.read_text()));a=json.loads(sys.stdin.buffer.read(8193))
-        x=w.claim(a['box'],a['request_id']) if sys.argv[1]=='claim' else w.audio(a['box'],a['request_id'],a['spoken'],a['spoken_digest'])
+        w=Worker(json.loads(p.read_text()))
+        if sys.argv[1]=='duplex':x=duplex(w)
+        else:
+            a=json.loads(sys.stdin.buffer.read(8193))
+            x=w.claim(a['box'],a['request_id']) if sys.argv[1]=='claim' else w.audio(a['box'],a['request_id'],a['spoken'],a['spoken_digest'])
         print(json.dumps(x),flush=True);return 0
     except Exception:
         print('DURABLE_VOICE_WORKER_FAILED',file=sys.stderr)
