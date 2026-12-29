@@ -1,5 +1,6 @@
 #pragma once
 #include "native-esp-adapter.hpp"
+#include "idle-native-client.hpp"
 #if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST)
 #include "esp-native-frame.hpp"
 #endif
@@ -13,6 +14,7 @@ class NativeRuntime {
  IdleViewScope idleScope_=IdleViewScope::Disabled;
  std::shared_ptr<EspHttpsSession> https_;Transport transport_;Enrollment enrollment_;DurableDeviceClient client_;
  uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;bool earlyNativeIntent_=false,voiceFailed_=false,viewAcked_=false;
+ IdleCadence idleCadence_;bool statusPolledThisTick_=false;
  public:
  NativeRuntime(nvs_handle_t,bool verifiedProtected,std::string_view origin,TrustedTime);
  NativeRuntime(ProtectedStore& protectedStorage,std::string_view origin,TrustedTime,
@@ -32,6 +34,8 @@ class NativeRuntime {
  // Caller renders only into a verified private display sink. Poll returns
  // the authenticated, schema-validated native view, never any raw key.
  bool tick(std::string& view);
+ bool idleReadDue(uint64_t mono)const;
+ IdleReadStatus pollIdle(uint64_t mono,unsigned localMask,IdleSnapshot&,const std::function<bool()>& cancelled={});
  bool renderPublicVoice(wisp::shell::DotDockHome&,std::string_view);
  bool renderPrivate(wisp::shell::DotDockHome&,std::string_view,bool privateSinkVerified);
  bool renderedVoice();

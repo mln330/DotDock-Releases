@@ -13,6 +13,7 @@
 #include "wisp/shell/dotdock_usage_glance.hpp"
 #include "wisp/shell/dotdock_runway.hpp"
 #include "wisp/shell/dotdock_daily.hpp"
+#include "wisp/shell/dotdock_idle_cards.hpp"
 #include "wisp/shell/native_talk_control.hpp"
 namespace wisp::shell {
 // UI-thread owned appliance shell. Identity is presentation, never account authority.
@@ -21,12 +22,17 @@ public:
     void start(lv_obj_t* parent, const hal::ScreenShape& shape);
     void refresh();
     void set_idle_standby(bool suspended);
+    // UI-thread only; runtime must authenticate, authorize and commit envelope sequence first.
+    // There is intentionally no live producer or network callback in this compositor.
+    bool apply_idle_snapshot(std::string_view plaintext,uint64_t issued_ms,uint64_t expires_ms,uint64_t trusted_ms);
+    void clear_idle_snapshot();
+    unsigned idle_feed_categories() const;
     // Local Wi-Fi only; no Dot authority or account token. UI callback posts navigation.
     void set_wifi_setup(std::function<void()> open, std::function<bool()> connected);
     // UI-owned read of the settings cache; write queues one validated local
     // setting on the existing storage worker. No account/network authority.
-    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=1; };
-    enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards };
+    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=1, idle_categories=dotdock::IdleDefault; };
+    enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards, IdleCategories };
     void set_display_preferences(std::function<DisplayPreferences()> read,
                                  std::function<bool(DisplayPreference,int,std::function<void(bool)>)> write,
                                  std::string build_version);
@@ -112,7 +118,7 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask, IdleCategories };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);
@@ -159,6 +165,16 @@ private:
     lv_obj_t* idle_indicator_=nullptr;
     lv_obj_t* idle_meter_=nullptr;
     lv_obj_t* idle_meter_fill_=nullptr;
+    lv_obj_t* idle_source_=nullptr;
+    lv_obj_t* idle_chart_=nullptr;
+    lv_obj_t* idle_legend_opened_=nullptr;
+    lv_obj_t* idle_legend_closed_=nullptr;
+    std::array<lv_obj_t*,14> idle_bars_{};
+    std::array<lv_obj_t*,7> idle_days_{},idle_unknown_{};
+    dotdock::IdleFeed idle_feed_;
+    std::string idle_current_id_;
+    uint64_t idle_current_since_=0;
+    void paint_idle_card(const dotdock::IdleCard&,unsigned,unsigned,uint64_t);
     uint64_t idle_started_=0,idle_dismissed_=0;
     bool idle_suspended_=false;
     std::string idle_key_;

@@ -250,7 +250,7 @@ void DotDockHome::clear_saved_apps(){
 }
 void DotDockHome::set_apps_manager(AppsRequest request){apps_request_=std::move(request);}
 void DotDockHome::set_apps_state(unsigned hidden,SavedApps apps,unsigned generation,bool linked,uint64_t clock,std::string note){
-    if(apps_generation_!=generation){clear_saved_apps();clear_daily_history();}
+    if(apps_generation_!=generation){clear_saved_apps();clear_daily_history();idle_feed_.clear();idle_key_.clear();}
     apps_generation_=generation;apps_hidden_=hidden&15;apps_busy_=false;
     apps_linked_=linked&&durable_device_link_&&unlink_ui_==UnlinkUi::None;
     if(apps_linked_)saved_apps_=std::move(apps);else clear_saved_apps();
@@ -434,7 +434,7 @@ bool DotDockHome::voice_view_visible(std::string_view request)const{
 void DotDockHome::set_durable_device_link(bool active){
     if(active&&unlink_ui_!=UnlinkUi::None)return;
     if(durable_device_link_==active)return;
-    clear_daily_history();durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();clear_saved_apps();runway_.clear();}
+    clear_daily_history();idle_feed_.clear();idle_current_id_.clear();idle_key_.clear();durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();clear_saved_apps();runway_.clear();}
     if(ptt_badge_){lv_label_set_text(ptt_badge_,active?"Linked":"Offline");lv_obj_set_style_text_color(ptt_badge_,aurora::rgb(active?teal:muted),0);}shown_key_.clear();if(root_)refresh();
 }
 // Own the visual privacy boundary immediately after local confirmation,
@@ -456,7 +456,7 @@ void DotDockHome::set_durable_device_link(bool active){
     erase(ptt_transcript_);erase(pairing_public_);erase(note_);erase(header_usage_text_);
     ++pairing_generation_;pairing_state_=PairUi::Idle;session_.lock();
     generated_.load("");generated_=dotdock::SceneView{};
-    status_linked_=false;clear_status_snapshot();
+    status_linked_=false;idle_feed_.clear();idle_current_id_.clear();idle_key_.clear();clear_status_snapshot();
     if(ptt_badge_){lv_label_set_text(ptt_badge_,"Offline");lv_obj_set_style_text_color(ptt_badge_,aurora::rgb(muted),0);}
     shown_key_.clear();if(root_)refresh();
  }
@@ -542,6 +542,7 @@ int display_pref_value(const DotDockHome::DisplayPreferences& p,DotDockHome::Dis
     if(which==Preference::Brightness)return p.brightness;
     if(which==Preference::Timeout)return p.timeout_s;
     if(which==Preference::TextSize)return p.text_size;
+    if(which==Preference::IdleCategories)return p.idle_categories;
     return p.idle_cards;
 }
 }
@@ -565,9 +566,10 @@ void DotDockHome::refresh_display_preferences(uint64_t now,bool force){
     if(current.timeout_s!=0&&(current.timeout_s<15||current.timeout_s>3600))current.timeout_s=60;
     current.text_size=std::clamp(current.text_size,0,2);
     current.idle_cards=std::clamp(current.idle_cards,0,1);
+    current.idle_categories=std::clamp(current.idle_categories,0,int(dotdock::IdleMask));
     if(current.brightness!=display_preferences_.brightness||current.timeout_s!=display_preferences_.timeout_s||
-       current.text_size!=display_preferences_.text_size||current.idle_cards!=display_preferences_.idle_cards){
-        display_preferences_=current;shown_key_.clear();
+       current.text_size!=display_preferences_.text_size||current.idle_cards!=display_preferences_.idle_cards||current.idle_categories!=display_preferences_.idle_categories){
+        display_preferences_=current;idle_feed_.prune(idle_feed_.trusted_wall(now),now,current.idle_cards?unsigned(current.idle_categories):0);idle_key_.clear();shown_key_.clear();
     }
     if(pending_display_result_){
         const int outcome=pending_display_result_->load();
@@ -586,7 +588,8 @@ void DotDockHome::change_display_preference(DisplayPreference which,int value){
     if((which==DisplayPreference::Brightness&&(value<10||value>255))||
        (which==DisplayPreference::Timeout&&value!=0&&(value<15||value>3600))||
        (which==DisplayPreference::TextSize&&(value<0||value>2))||
-       (which==DisplayPreference::IdleCards&&(value<0||value>1)))return;
+       (which==DisplayPreference::IdleCards&&(value<0||value>1))||
+       (which==DisplayPreference::IdleCategories&&(value<0||value>int(dotdock::IdleMask))))return;
     if(value==display_pref_value(display_preferences_,which)&&display_save_status_!="Save failed. Try again.")return;
     auto result=std::make_shared<std::atomic<int>>(0);
     if(!write_display_preference_(which,value,[result](bool ok){result->store(ok?1:-1);}))
@@ -710,6 +713,9 @@ void DotDockHome::action(unsigned id) {
     if(id==820&&page_==Page::Settings&&read_display_preferences_){page_=Page::DisplaySettings;display_save_status_.clear();shown_key_.clear();refresh();return;}
     if(id==821&&page_==Page::DisplaySettings){page_=Page::ScreenTimeout;shown_key_.clear();refresh();return;}
     if(id==826&&page_==Page::DisplaySettings){change_display_preference(DisplayPreference::IdleCards,!display_preferences_.idle_cards);return;}
+    if(id==827&&page_==Page::DisplaySettings){page_=Page::IdleCategories;shown_key_.clear();refresh();return;}
+    if(id>=1020&&id<=1026&&page_==Page::IdleCategories){change_display_preference(DisplayPreference::IdleCategories,display_preferences_.idle_categories^(1<<(id-1020)));return;}
+    if(id==1027&&page_==Page::IdleCategories){page_=Page::DisplaySettings;shown_key_.clear();refresh();return;}
     if(id==822&&page_==Page::DisplaySettings){page_=Page::TextSize;shown_key_.clear();refresh();return;}
     if(id==823&&(page_==Page::ScreenTimeout||page_==Page::TextSize)){page_=Page::DisplaySettings;shown_key_.clear();refresh();return;}
     if((id==824||id==825)&&page_==Page::DisplaySettings){
@@ -830,12 +836,12 @@ void DotDockHome::refresh() {
         generated_.detach();generated_=dotdock::SceneView{};saved_apps_[opened_app_].spec.clear();shown_key_.clear();
     }
     if(read_display_preferences_&&(pending_display_until_||page_==Page::Home||page_==Page::Settings||page_==Page::DisplaySettings||
-       page_==Page::ScreenTimeout||page_==Page::TextSize))refresh_display_preferences(ms);
+       page_==Page::ScreenTimeout||page_==Page::TextSize||page_==Page::IdleCategories))refresh_display_preferences(ms);
     if(page_==Page::SoftwareUpdate||page_==Page::Home)refresh_software_update(ms);
     if(timer_until_&&ms>=timer_until_)timer_until_=0;
     const bool wifi_now=wifi_connected_&&wifi_connected_();
     if(wifi_ready_!=wifi_now){wifi_ready_=wifi_now;shown_key_.clear();
-        if(!wifi_now)cancel_native_audio_recording();
+        if(!wifi_now){cancel_native_audio_recording();idle_feed_.clear();idle_key_.clear();}
         if(!wifi_now&&page_==Page::Pairing){cancel_pairing_qa();page_=Page::Home;}
     }
     if(native_talk_.expired(ms))finish_native_audio_recording();
@@ -1412,87 +1418,159 @@ void DotDockHome::idle_clicked(lv_event_t* event){
 void DotDockHome::close_idle_cards(){
     if(idle_overlay_)lv_obj_delete(idle_overlay_);
     idle_overlay_=idle_title_=idle_value_=idle_detail_=idle_indicator_=nullptr;
-    idle_meter_=idle_meter_fill_=nullptr;
-    idle_started_=0;idle_key_.clear();
+    idle_meter_=idle_meter_fill_=idle_source_=idle_chart_=idle_legend_opened_=idle_legend_closed_=nullptr;
+    idle_bars_={};idle_days_={};idle_unknown_={};
+    idle_started_=idle_current_since_=0;idle_key_.clear(); // Keep only the last slot ID for fair rotation next time.
 }
 void DotDockHome::set_idle_standby(bool suspended){
     if(idle_suspended_==suspended)return;
-    idle_suspended_=suspended;
-    idle_dismissed_=os::now_ms();
+    idle_suspended_=suspended;idle_dismissed_=os::now_ms();
     if(suspended)close_idle_cards();
 }
+unsigned DotDockHome::idle_feed_categories() const {
+    return display_preferences_.idle_cards&&durable_device_link_&&unlink_ui_==UnlinkUi::None
+           ? unsigned(display_preferences_.idle_categories)&(dotdock::IdleTrend|dotdock::IdlePublic):0;
+}
+void DotDockHome::clear_idle_snapshot(){idle_feed_.clear();idle_key_.clear();if(root_)refresh_idle_cards(os::now_ms());}
+bool DotDockHome::apply_idle_snapshot(std::string_view raw,uint64_t issued,uint64_t expires,uint64_t trusted){
+    const auto mask=idle_feed_categories();
+    if(!mask||!wifi_ready_||!trusted){clear_idle_snapshot();return false;}
+    const bool ok=idle_feed_.accept(raw,issued,expires,trusted,os::now_ms(),mask);
+    idle_key_.clear();if(root_)refresh_idle_cards(os::now_ms());return ok;
+}
+void DotDockHome::paint_idle_card(const dotdock::IdleCard& c,unsigned index,unsigned count,uint64_t wall){
+    using K=dotdock::IdleKind;
+    std::string key=c.id+":"+c.title+":"+c.value+":"+c.detail+":"+c.source+":"+std::to_string(c.meter)+":"+std::to_string(index)+":"+std::to_string(count)+":"+std::to_string(display_preferences_.text_size);
+    if(c.kind==K::Trend)for(const auto& d:c.days)key+=d.date+":"+std::to_string(d.opened)+":"+std::to_string(d.closed)+":";
+    if(c.kind==K::Headline&&wall>=c.published)key+=":"+std::to_string((wall-c.published)/60000);
+    if(c.observed&&wall>=c.observed)key+=":"+std::to_string((wall-c.observed)/60000);
+    if(key==idle_key_)return;
+    idle_key_=std::move(key);
+    lv_label_set_text(idle_title_,c.title.c_str());lv_label_set_text(idle_value_,c.value.c_str());lv_label_set_text(idle_detail_,c.detail.c_str());
+    lv_obj_set_style_text_color(idle_value_,aurora::rgb(c.alert?orange:teal),0);
+    lv_obj_add_flag(idle_chart_,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(idle_source_,LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(idle_value_,12,88);lv_obj_set_height(idle_value_,58);lv_obj_set_style_text_font(idle_value_,aurora::font(48),0);lv_label_set_long_mode(idle_value_,LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(idle_detail_,14,158);lv_obj_set_height(idle_detail_,58);lv_obj_set_style_text_font(idle_detail_,aurora::font(16),0);lv_label_set_long_mode(idle_detail_,LV_LABEL_LONG_DOT);
+    if(c.kind==K::Headline||c.kind==K::Idea){
+        lv_obj_set_pos(idle_value_,12,80);lv_obj_set_height(idle_value_,98);lv_obj_set_style_text_font(idle_value_,display_preferences_.text_size?&aurora::jost24:&aurora::jost22,0);
+        lv_obj_set_style_text_color(idle_value_,aurora::rgb(text),0);
+        lv_obj_set_pos(idle_detail_,14,180);lv_obj_set_height(idle_detail_,58);lv_obj_set_style_text_font(idle_detail_,display_preferences_.text_size?&aurora::jost18:&aurora::jost16,0);
+        std::string source=c.source;if(c.kind==K::Headline&&wall>=c.published)source+=" · "+duration_label(uint32_t((wall-c.published)/1000))+" ago";
+        lv_label_set_text(idle_source_,source.c_str());lv_obj_remove_flag(idle_source_,LV_OBJ_FLAG_HIDDEN);
+    }else if(c.kind==K::Trend){
+        const auto& today=c.days.back();unsigned known=0;int maxv=1;
+        for(const auto& d:c.days)if(d.closed>=0){++known;maxv=std::max({maxv,d.opened,d.closed});}
+        lv_obj_set_style_text_font(idle_value_,aurora::font(today.opened>999||today.closed>999?20:24),0);lv_obj_set_pos(idle_value_,12,80);lv_obj_set_height(idle_value_,34);
+        const auto value=today.closed<0?std::string("Today incomplete"):c.recorded?std::to_string(today.closed)+" recorded today":std::to_string(today.opened)+" opened · "+std::to_string(today.closed)+" closed";
+        lv_label_set_text(idle_value_,value.c_str());
+        lv_obj_set_pos(idle_detail_,14,114);lv_obj_set_height(idle_detail_,42);
+        lv_label_set_text(idle_detail_,c.recorded?"Selected work · retained milestones":today.closed>=0?"Action items · today so far":"Action items · today unknown");
+        if(known>=2){
+            lv_obj_remove_flag(idle_chart_,LV_OBJ_FLAG_HIDDEN);
+            if(c.recorded){lv_obj_add_flag(idle_legend_opened_,LV_OBJ_FLAG_HIDDEN);lv_label_set_text(idle_legend_closed_,"Recorded only");}
+            else {lv_obj_remove_flag(idle_legend_opened_,LV_OBJ_FLAG_HIDDEN);lv_label_set_text(idle_legend_closed_,"Closed");}
+            for(size_t i=0;i<7;++i){const auto& d=c.days[i];
+                const bool valid=d.closed>=0;const int vals[]={d.opened,d.closed};
+                for(unsigned j=0;j<2;++j){auto* bar=idle_bars_[i*2+j];if(!valid||vals[j]<=0){lv_obj_add_flag(bar,LV_OBJ_FLAG_HIDDEN);continue;}
+                    const int height=std::max(1,46*vals[j]/maxv);lv_obj_set_height(bar,height);lv_obj_set_y(bar,67-height);lv_obj_remove_flag(bar,LV_OBJ_FLAG_HIDDEN);}
+                lv_label_set_text(idle_days_[i],d.date.substr(8,2).c_str());lv_label_set_text(idle_unknown_[i],valid?(d.opened<=0&&d.closed==0?"0":""):"—");
+            }
+        }
+        std::string source=known>=2?"7 days · ":"Limited readings · ";source+=c.source;
+        if(wall>=c.observed)source+=" · "+duration_label(uint32_t((wall-c.observed)/1000))+" ago";
+        lv_label_set_text(idle_source_,source.c_str());lv_obj_remove_flag(idle_source_,LV_OBJ_FLAG_HIDDEN);
+    }else if(c.kind==K::Metric&&c.observed&&wall>=c.observed){
+        const auto source="As of "+duration_label(uint32_t((wall-c.observed)/1000))+" ago";lv_label_set_text(idle_source_,source.c_str());lv_obj_remove_flag(idle_source_,LV_OBJ_FLAG_HIDDEN);
+    }else if(c.meter>=0){
+        lv_obj_remove_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);
+        if(c.meter>0){lv_obj_remove_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);lv_obj_set_width(idle_meter_fill_,(width_-84)*c.meter/100);}
+        else lv_obj_add_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_label_set_text(idle_indicator_,(std::to_string(index+1)+" / "+std::to_string(count)+"  •  Rotating display").c_str());
+}
 void DotDockHome::refresh_idle_cards(uint64_t now){
+    using namespace dotdock;
+    const auto wall=app_now();const auto remote_wall=idle_feed_.trusted_wall(now);const auto mask=unsigned(display_preferences_.idle_categories);
+    idle_feed_.prune(remote_wall,now,idle_feed_categories());
     const bool busy=native_talk_.recording()||durable_voice_ui_==DurableVoiceUi::Connecting||
         durable_voice_ui_==DurableVoiceUi::WaitingPhone||durable_voice_ui_==DurableVoiceUi::WaitingNative||durable_voice_ui_==DurableVoiceUi::Cancelling||
         (ptt_!=Ptt::Off&&ptt_!=Ptt::Idle)||software_update_.busy||software_update_.restarting;
     if(idle_suspended_||!display_preferences_.idle_cards||unlink_ui_!=UnlinkUi::None||!root_){close_idle_cards();return;}
-    // Background checks and arrival of new content are not user gestures.
-    // Never reveal underlying private Home titles because they change or a
-    // background OTA check is happening. Busy state only prevents entry.
+    // Preserve the sole opaque cover even when any background update rebuilds Home.
     if(!idle_overlay_&&(page_!=Page::Home||busy||lv_obj_get_screen(root_)!=lv_display_get_screen_active(lv_obj_get_display(root_))))return;
-    const auto delay=dotdock::idle_card_delay_ms(display_preferences_.timeout_s);
+    const auto delay=idle_card_delay_ms(display_preferences_.timeout_s);
     if(!idle_overlay_){
-        if(lv_display_get_inactive_time(lv_obj_get_display(root_))<delay||
-           (idle_dismissed_&&now-idle_dismissed_<delay))return;
+        if(lv_display_get_inactive_time(lv_obj_get_display(root_))<delay||(idle_dismissed_&&now-idle_dismissed_<delay))return;
         const int h=lv_obj_get_height(root_);
-        idle_overlay_=box(root_,0,0,width_,h,bg,0);
-        lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_remove_flag(idle_overlay_,LV_OBJ_FLAG_EVENT_BUBBLE);
-        lv_obj_add_event_cb(idle_overlay_,idle_clicked,LV_EVENT_CLICKED,this);
+        idle_overlay_=box(root_,0,0,width_,h,bg,0);lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_PRESS_LOCK);
+        lv_obj_remove_flag(idle_overlay_,LV_OBJ_FLAG_EVENT_BUBBLE);lv_obj_add_event_cb(idle_overlay_,idle_clicked,LV_EVENT_CLICKED,this);
         label(idle_overlay_,16,28,width_-32,"DOTDOCK  /  GLANCE",16,muted,true);
-        const int top=h/5;
-        auto* panel=box(idle_overlay_,16,top,width_-32,h*3/5,surface,28);
+        auto* panel=box(idle_overlay_,16,h/5,width_-32,h*3/5,surface,28);
         box(panel,(width_-32)/2-25,18,50,4,teal,2);
         idle_title_=label(panel,12,42,width_-56,"",20,muted,true);
         idle_value_=label(panel,12,88,width_-56,"",48,teal,true);
         idle_detail_=label(panel,14,158,width_-60,"",16,muted,true);
-        idle_meter_=box(panel,26,h*3/5-42,width_-84,7,line,3);
-        idle_meter_fill_=box(idle_meter_,0,0,1,7,teal,3);
+        idle_meter_=box(panel,26,h*3/5-42,width_-84,7,line,3);idle_meter_fill_=box(idle_meter_,0,0,1,7,teal,3);
+        idle_source_=label(panel,12,h*3/5-31,width_-56,"",14,muted,true);lv_obj_set_height(idle_source_,19);lv_label_set_long_mode(idle_source_,LV_LABEL_LONG_DOT);
+        idle_chart_=box(panel,14,151,width_-60,101,surface,0);
+        const int step=(width_-60)/7;
+        box(idle_chart_,0,67,width_-60,1,line,0);
+        for(unsigned i=0;i<7;++i){const int x=int(i)*step;
+            idle_bars_[i*2]=box(idle_chart_,x+4,66,10,1,teal,1);idle_bars_[i*2+1]=box(idle_chart_,x+16,66,10,1,orange,1);
+            idle_days_[i]=label(idle_chart_,x,72,step,"",14,muted,true);idle_unknown_[i]=label(idle_chart_,x,45,step,"",14,muted,true);
+        }
+        idle_legend_opened_=label(idle_chart_,1,0,126,"Opened",14,teal);idle_legend_closed_=label(idle_chart_,130,0,120,"Closed",14,orange);
         idle_indicator_=label(idle_overlay_,14,h-73,width_-28,"",16,muted,true);
         label(idle_overlay_,16,h-39,width_-32,"Tap anywhere to return",16,teal,true);
-        idle_started_=now;idle_key_.clear();
+        idle_started_=now;idle_current_since_=0;idle_key_.clear();
     }
-    // A finite timeout still ends the rotation; never fake activity,
-    // alter brightness, extend standby, or call any network action.
-    const auto card_count=dotdock::idle_card_count(display_preferences_.timeout_s);
-    const auto index=unsigned((now-idle_started_)/dotdock::idle_card_period_ms(display_preferences_.timeout_s))%card_count;
-    std::string title,value,detail;
-    int allowance=-1; bool urgent=false;
-    if(index==0){title="YOUR DESK";
-        detail=wifi_ready_?(durable_device_link_?"Dot linked":"Wi-Fi connected"):"Offline";
-        if(host_clock_&&clock_)value=lv_label_get_text(clock_);
-        else if(app_now()>=1600000000000ULL){
-            const auto mins=app_now()/60000%1440;
-            char t[16];std::snprintf(t,sizeof(t),"%02llu:%02llu",static_cast<unsigned long long>(mins/60),static_cast<unsigned long long>(mins%60));
-            value=t;detail="UTC · "+detail;
-        }else value="Ready";
-    }else if(index==1){const auto q=quiet_signal();title="NEEDS YOU";urgent=q.available()&&q.count>0;
-        value=q.available()?std::to_string(q.count):"—";
-        detail=q.available()?(q.complete()?"Listed urgent items":"Listed items · partial feed"):"Waiting for synced attention";
-    }else if(index==2){title="WORK/CODEX WEEKLY";
-        const bool fresh=durable_device_link_&&status_linked_&&wifi_ready_&&status_until_&&now<status_until_&&usage_.label()=="Work/Codex weekly"&&usage_.reset_after_seconds()<=dotdock::AllowanceRunway::window_s&&usage_.state(now)==dotdock::UsageGlance::State::Fresh;
-        value=fresh?std::to_string(usage_.percent())+"%":"—";
-        allowance=fresh?int(usage_.percent()):-1;
-        detail=fresh?"Remaining · resets in "+usage_.reset_label(now):"Waiting for fresh usage reading";
-    }else{
-        title="ACTIVE WORK";
-        const bool fresh=durable_device_link_&&status_linked_&&wifi_ready_&&status_until_&&now<status_until_&&work_visible()&&!work_demo_;
-        value=fresh?std::to_string(work_count(false)):"—";
-        detail=fresh?"Listed active work · "+std::to_string(work_count(true))+" listed blocker(s)":"Waiting for synced work";
+    // Compact stable ID choices; at most six feed cards + six local cards. No per-frame heap models or I/O.
+    enum Code{Clock,Attention,Allowance,Work,Countdown,Catchup,Remote};
+    struct Choice{Code code;const IdleCard* data;std::string_view id;};
+    std::array<Choice,12> choices{};unsigned n=0;
+    auto add=[&](Code c,std::string_view id,const IdleCard* p=nullptr){if(n<choices.size())choices[n++]={c,p,id};};
+    const auto q=quiet_signal();const bool alert=(mask&IdleAttention)&&q.available()&&q.count;
+    const bool fresh=durable_device_link_&&status_linked_&&wifi_ready_&&status_until_&&now<status_until_;
+    const bool use= fresh&&usage_.label()=="Work/Codex weekly"&&usage_.reset_after_seconds()<=AllowanceRunway::window_s&&usage_.state(now)==UsageGlance::State::Fresh;
+    uint64_t target=0;bool comparable=true;
+    if((mask&IdleCountdown)&&fresh&&wall&&reminders_visible()&&!attention_demo_)for(const auto& r:reminders_){int64_t t=0;if(!scheduled_utc(r.when,t)){comparable=false;break;}const auto ms=uint64_t(t)*1000;if(ms>wall&&(!target||ms<target))target=ms;}
+    const bool catchup=(mask&IdleCatchup)&&fresh&&routine_status_visible()&&daily_history_.changes();
+    const bool extras=idle_feed_.size()||(comparable&&target)||catchup;
+    if(!extras)add(Clock,"clock");
+    if((mask&IdleAttention)&&q.available())add(Attention,"attention");
+    // Longer-text cards require enough reading time. Shortest screen timeout uses local/metric cards only.
+    for(size_t i=0;i<idle_feed_.size();++i){const auto* c=idle_feed_.get(i);if(!c)continue;
+        if(c->kind==IdleKind::Trend){unsigned known=0;for(const auto& d:c->days)known+=d.closed>=0;if(known)add(Remote,c->id,c);}
+        else if(c->kind==IdleKind::Metric||display_preferences_.timeout_s==0||display_preferences_.timeout_s>=60)add(Remote,c->id,c);
     }
-    const auto key=std::to_string(index)+":"+title+":"+value+":"+detail;
-    if(key==idle_key_)return;
-    idle_key_=key;
-    lv_label_set_text(idle_title_,title.c_str());lv_label_set_text(idle_value_,value.c_str());
-    lv_label_set_text(idle_detail_,detail.c_str());
-    lv_obj_set_style_text_color(idle_value_,aurora::rgb(urgent?orange:teal),0);
-    if(allowance>=0){
-        lv_obj_remove_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);
-        if(allowance>0){lv_obj_remove_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);lv_obj_set_width(idle_meter_fill_,(width_-84)*allowance/100);}
-        else lv_obj_add_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);
-    }else lv_obj_add_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(idle_indicator_,(std::to_string(index+1)+" / "+std::to_string(card_count)+"  •  Rotating display").c_str());
+    if(comparable&&target)add(Countdown,"countdown");
+    if(catchup)add(Catchup,"catchup");
+    if((mask&IdleAllowance)&&use)add(Allowance,"allowance");
+    if((mask&IdleWork)&&fresh&&work_visible()&&!work_demo_)add(Work,"work");
+    if(extras||!n)add(Clock,"clock");
+    const auto cycle=std::min(n,display_preferences_.timeout_s>0&&display_preferences_.timeout_s<30?3U:6U);
+    const auto available=display_preferences_.timeout_s<=0?8000U:std::max<uint32_t>(1000U,(uint32_t(display_preferences_.timeout_s)*1000U-delay)/cycle-250U);
+    const auto period=std::min<uint32_t>(8000U,available);
+    unsigned index=0;bool found=false;for(unsigned i=0;i<n;++i)if(choices[i].id==idle_current_id_){index=i;found=true;break;}
+    // With more cards than a finite awake period can show, resume after
+    // the last displayed slot on the next idle session. Preserve the old
+    // clock-first cycle for the small built-in-only display.
+    if(!idle_current_since_)index=extras&&found?(index+1)%n:0;
+    if(choices[index].id!=idle_current_id_||!idle_current_since_||now<idle_current_since_){idle_current_since_=now;idle_current_id_=choices[index].id;}
+    else if(n>1&&now-idle_current_since_>=period){const auto steps=(now-idle_current_since_)/period;index=unsigned((index+steps)%n);idle_current_since_+=steps*period;idle_current_id_=choices[index].id;}
+    const auto& selected=choices[index];if(selected.data){paint_idle_card(*selected.data,index,n,remote_wall);return;}
+    IdleCard c;c.id=selected.id;c.kind=IdleKind::Metric;
+    switch(selected.code){
+    case Clock:c.kind=IdleKind::Clock;c.title="YOUR DESK";c.detail=wifi_ready_?(durable_device_link_?"Dot linked":"Wi-Fi connected"):"Offline";
+        if(host_clock_&&clock_)c.value=lv_label_get_text(clock_);else if(wall>=1600000000000ULL){char t[16];const auto mins=wall/60000%1440;std::snprintf(t,sizeof(t),"%02llu:%02llu",static_cast<unsigned long long>(mins/60),static_cast<unsigned long long>(mins%60));c.value=t;c.detail="UTC · "+c.detail;}else c.value="Ready";break;
+    case Attention:c.kind=IdleKind::Urgent;c.title="NEEDS YOU";c.value=std::to_string(q.count);c.detail=q.complete()?"Listed urgent items":"Listed items · partial feed";c.alert=alert;break;
+    case Allowance:c.title="WORK/CODEX WEEKLY";c.value=std::to_string(usage_.percent())+"%";c.detail="Remaining · resets in "+usage_.reset_label(now);c.meter=int(usage_.percent());break;
+    case Work:c.title="ACTIVE WORK";c.value=std::to_string(work_count(false));c.detail="Listed active work · "+std::to_string(work_count(true))+" listed blocker(s)";break;
+    case Countdown:c.kind=IdleKind::Countdown;c.title="NEXT FROM DOT";c.value=duration_label(uint32_t(std::min<uint64_t>((target-wall+999)/1000,UINT32_MAX)));c.detail="Next listed reminder · time only";break;
+    case Catchup:c.kind=IdleKind::Catchup;c.title="CATCH-UP";c.value=std::to_string(daily_history_.changes());c.detail="Listed sections changed since Mark seen";break;
+    default:return;
+    }
+    paint_idle_card(c,index,n,wall);
 }
 void DotDockHome::render_needs_you(int w){
  const auto signal=quiet_signal();
@@ -1660,9 +1738,18 @@ void DotDockHome::render_display_preferences(int w){
         label(content_,82,122,w-164,std::to_string((display_preferences_.brightness*100+127)/255)+"%",24,teal,true);
         control(16,168,w-32,48,"Screen timeout: "+timeout_text(display_preferences_.timeout_s),821);
         control(16,224,w-32,48,std::string("Reading text size: ")+kTextSizes[display_preferences_.text_size],822);
-        control(16,280,w-32,48,display_preferences_.idle_cards?"Screensaver: On (tap to turn off)":"Screensaver: Off (tap to turn on)",826,false,writable);
+        control(16,280,(w-40)/2,48,display_preferences_.idle_cards?"Screensaver: On":"Screensaver: Off",826,false,writable);
+        control(24+(w-40)/2,280,(w-40)/2,48,"Choose cards",827);
         label(content_,20,334,w-40,save_status,16,busy?muted:teal);
         return;
+    }
+    if(page_==Page::IdleCategories){
+        heading("Screensaver cards","Local display options only");
+        const char* categories[]={"Attention","Listed work","Allowance","Reminder time","Catch-up","7-day progress","News and ideas"};
+        const int cw=(w-40)/2;
+        for(unsigned i=0;i<7;++i){const bool on=display_preferences_.idle_categories&(1<<i);control(16+int(i%2)*(cw+8),85+int(i/2)*48,cw,44,std::string(categories[i])+(on?" · On":" · Off"),1020+i,on,writable);}
+        label(content_,18,284,w-36,"New feeds require separate Dot approval.",14,muted);
+        control(16,310,w-32,44,"Back to display",1027);return;
     }
     if(page_==Page::ScreenTimeout){
         heading("Screen timeout","Turn display off after inactivity");
@@ -1782,7 +1869,7 @@ void DotDockHome::render() {
     const bool routine=page_==Page::Routines||page_==Page::CatchupDetail||page_==Page::Watchtower||page_==Page::NextDot||page_==Page::BriefingLibrary||page_==Page::BriefingRead||page_==Page::DeliveryReceipts||page_==Page::QuickReask;
     const unsigned selected = routine?(routine_return_==Page::Apps?1u:2u):
         page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated || page_==Page::ManageApps ? 1
-        : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate ||
+        : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate || page_==Page::IdleCategories ||
           page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp                 ? 3
         : page_ == Page::Work || page_ == Page::Completed || page_ == Page::Daily || page_ == Page::ReportDetail || page_==Page::Allowance ? 0
         : page_ == Page::ItemDetail ? ((detail_return_==Page::Work||detail_return_==Page::Completed)?0:2)
@@ -1874,7 +1961,7 @@ void DotDockHome::render() {
     if (page_ == Page::Daily || page_ == Page::ReportDetail) { render_daily(w,page_ == Page::ReportDetail);return; }
 
     if(page_==Page::SoftwareUpdate){render_software_update(w);return;}
-    if (page_ == Page::DisplaySettings || page_==Page::ScreenTimeout || page_==Page::TextSize){
+    if (page_ == Page::DisplaySettings || page_==Page::ScreenTimeout || page_==Page::TextSize||page_==Page::IdleCategories){
         render_display_preferences(w);return;
     }
     if (page_ == Page::Work || page_ == Page::Completed) {render_activity(w,page_==Page::Completed);return;}

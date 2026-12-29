@@ -11,6 +11,8 @@
 #include "wisp/shell/dotdock_scene.hpp"
 #include "wisp/shell/dotdock_home.hpp"
 #include "wisp/shell/dotdock_public_app.hpp"
+#include "wisp/shell/dotdock_idle_cards.hpp"
+#include <new>
 namespace ddprod {
 #if CONFIG_IDF_TARGET_ESP32S3
 // No text, IDs, account fields, keys, addresses, audio lengths or wire data.
@@ -201,7 +203,33 @@ bool NativeRuntime::renderedVoice(){const auto now=time_?time_():0;if(!now||!cli
  if(nativeAudioEnabled())voiceMetric("panel_verified",nativeVoiceStartUs_,true);
 #endif
  return true;}
+bool NativeRuntime::idleReadDue(uint64_t mono)const{
+ const auto now=time_?time_():0;
+ // Ordinary status poll always wins; at most one optional operation between
+ // ticks, never initiate it while recording/request/render/audio is active.
+ return nativeAudioEnabled()&&isLinked()&&!waitingVoice_&&!earlyNativeIntent_&&!client_.voicePending(now)&&!statusPolledThisTick_&&idleTime(now)&&now<next_&&idleCadence_.due(mono);
+}
+IdleReadStatus NativeRuntime::pollIdle(uint64_t mono,unsigned localMask,IdleSnapshot& snapshot,const std::function<bool()>& cancelled){
+ using namespace wisp::shell::dotdock;
+ snapshot.clear();if(!(localMask&(IdleTrend|IdlePublic))||!idleReadDue(mono)||(cancelled&&cancelled()))return IdleReadStatus::NotAttempted;
+ idleCadence_.attempted(mono);
+ const auto now=time_?time_():0;
+ https_->setIdleCancellation(cancelled);
+ auto checked=client_.pollIdle(now,ddmail::psa_decipher,
+  [](std::string_view raw,uint64_t issued,uint64_t expires,uint64_t trusted){
+   // Validate the entire authorized payload before the durable sequence
+   // commit, even if only one of its categories is locally selected.
+   std::unique_ptr<IdleFeed> model(new(std::nothrow) IdleFeed);
+   if(!model){return false;}
+   const bool ok=model->accept(raw,issued,expires,trusted,0,IdleTrend|IdlePublic);model->clear();return ok;
+  },snapshot);
+ https_->setIdleCancellation({});
+ const auto after=time_?time_():0;
+ if(checked==IdleReadStatus::Accepted&&(!idleTime(after)||after<now||after>=snapshot.expires||(cancelled&&cancelled()))){snapshot.clear();checked=IdleReadStatus::Invalid;}
+ idleCadence_.completed(mono,checked);return checked;
+}
 bool NativeRuntime::tick(std::string& view){
+ statusPolledThisTick_=false;
  view.clear();const auto now=time_?time_():0;if(now<1600000000000ULL)return false;
  if(unlinkWriteFailed_)return false;
  if(link_.unlinkPending()){
@@ -217,6 +245,7 @@ bool NativeRuntime::tick(std::string& view){
    const bool dashboard=idleScope_==IdleViewScope::ProtectedDashboard&&now>=dashboardRetry_;
    const bool restore=nativeAudioEnabled()&&(workExpires_<=now||dashboard!=dashboardShown_);
    const auto checker=dashboard?validateDashboardStatus:validateWorkOnlyStatus;
+   statusPolledThisTick_=true;
    const bool got=client_.pollView(now,view,restore,dashboard,nativeAudioEnabled()?std::function<bool(std::string_view)>(checker):std::function<bool(std::string_view)>{});
    const auto checked=time_?time_():now;next_=checked+15000;
    if(dashboard&&client_.takeStatusDenied()){

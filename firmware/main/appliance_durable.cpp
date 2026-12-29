@@ -299,7 +299,7 @@ void run(void* raw){
  // confirmed Site. The independently owner-scoped backend still has to attest
  // hardware, grant each data scope, and arm voice; selection grants nothing.
  ddprod::NativeRuntime runtime(linkStore,selectedOrigin,[&app]{return trustedNow(app);},approvedOrigin,dashboardEnabled);
- linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false,loaded=false;uint64_t nextPlayback=0,nextFrame=0,answerDeadline=0;
+ linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false,loaded=false;uint64_t nextPlayback=0,nextFrame=0,answerDeadline=0,nextIdlePrefs=0;bool idleSnapshotActive=false;
 #ifdef DOTDOCK_VOICE_PREWAKE
  bool intentAttempted=false;
 #endif
@@ -409,6 +409,9 @@ void run(void* raw){
   }
 
   if(!trustedNow(app)){
+   if(idleSnapshotActive){
+    app.ui()->run_blocking([&]{if(auto* h=panel(app))h->dotdock_panel().clear_idle_snapshot();});idleSnapshotActive=false;
+   }
    nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
    CapturePacket* p=nullptr;if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){if(p->data.ok())ddmail::wipe(p->data.span());delete p;captureInFlight.store(false);}
    vTaskDelay(pdMS_TO_TICKS(250));continue;}
@@ -511,6 +514,33 @@ void run(void* raw){
      (void)runtime.cancelNativeIntent();replyAudio(app,ReplyAudio::Unavailable,loadedRequest);voice(app,Voice::Idle);
      painted=rendered=loaded=false;nextPlayback=nextFrame=answerDeadline=0;
     }
+   }
+  }
+  // No model wake or per-frame reads. Probe the actual local preference
+  // only at a due slot, after ordinary status and active voice handling.
+  const auto idleMono=uint64_t(esp_timer_get_time()/1000);
+  if(idleMono>=nextIdlePrefs&&runtime.idleReadDue(idleMono)&&!captureInFlight.load()&&!unlinkRequested.load()&&!voiceCancelRequested.load()){
+   nextIdlePrefs=idleMono+5000;
+   unsigned categories=0;
+   app.ui()->run_blocking([&]{if(auto* h=panel(app))categories=h->dotdock_panel().idle_feed_categories();});
+   if(categories&&!captureInFlight.load()&&!unlinkRequested.load()&&!voiceCancelRequested.load()){
+    ddprod::IdleSnapshot snapshot;
+    const auto result=runtime.pollIdle(idleMono,categories,snapshot,[]{return captureInFlight.load()||unlinkRequested.load()||voiceCancelRequested.load();});
+    using R=ddprod::IdleReadStatus;
+    if(result==R::Accepted){
+     bool applied=false;
+     app.ui()->run_blocking([&]{
+      const auto now=trustedNow(app);
+      if(auto* h=panel(app)){
+       if(runtime.isLinked()&&securePanelReady()&&!unlinkRequested.load()&&now>=snapshot.issued&&now<snapshot.expires&&h->dotdock_panel().idle_feed_categories())
+        applied=h->dotdock_panel().apply_idle_snapshot(snapshot.plaintext,snapshot.issued,snapshot.expires,now);
+       else h->dotdock_panel().clear_idle_snapshot();
+      }
+     });idleSnapshotActive=applied;
+    }else if(result==R::Empty||result==R::Denied||result==R::Invalid){
+     app.ui()->run_blocking([&]{if(auto* h=panel(app))h->dotdock_panel().clear_idle_snapshot();});idleSnapshotActive=false;
+    }
+    // A transient network error never extends the original absolute expiry.
    }
   }
   vTaskDelay(pdMS_TO_TICKS(runtime.nativeAudioEnabled()?25:150));

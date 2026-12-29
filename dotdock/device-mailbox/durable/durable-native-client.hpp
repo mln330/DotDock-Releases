@@ -35,6 +35,9 @@ inline bool parseRequest(std::string_view s,std::string& id,uint64_t& expires){
 }
 struct MirrorCommand {uint64_t expires=0;int x=-1,y=-1;bool touch()const{return x>=0&&y>=0;} };
 enum class VoicePollStage { Unknown, Queued, Processing, Failed };
+enum class IdleReadStatus;struct IdleSnapshot;
+using IdleDecipher=bool(*)(std::span<const uint8_t,32>,std::span<const uint8_t,12>,std::string_view,std::span<const uint8_t>,std::span<const uint8_t,16>,std::span<uint8_t>,size_t&);
+using IdleValidate=std::function<bool(std::string_view,uint64_t,uint64_t,uint64_t)>;
 class DurableDeviceClient {
  DurableLink& link_;Crypto crypto_;Transport transport_;Decoder decode_;
  std::string origin_;Key site_{};bool configured_=false,lastStatusDenied_=false;uint64_t clockFloor_=0;std::string request_;uint64_t requestExpires_=0,awaitingAck_=0,lastIssued_=0,lastExpires_=0;VoicePollStage voiceStage_=VoicePollStage::Unknown;
@@ -64,6 +67,7 @@ class DurableDeviceClient {
  link_(link),crypto_(std::move(crypto)),transport_(std::move(transport)),decode_(std::move(decoder)),origin_(origin){
   configured_=siteOrigin(origin_)&&crypto_.digest&&crypto_.digest(origin_,site_)&&nonzero(site_);
  }
+ IdleReadStatus pollIdle(uint64_t,IdleDecipher,const IdleValidate&,IdleSnapshot&);
  const Key& siteBinding() const{return site_;}
  bool restore(){return configured_&&link_.restore(site_);}
  bool takeStatusDenied(){const bool v=lastStatusDenied_;lastStatusDenied_=false;return v;}
