@@ -3,6 +3,9 @@
 Caller must first authorize a one-shot owner/device-bound grant; no raw transcripts logged.
 """
 import io, json, math, os, pathlib, struct, subprocess, sys, wave
+# ONNX Runtime 1.32 POSIX telemetry initializes at import, before its
+# Python API can opt out. Latch the upstream full opt-out first.
+os.environ["ORT_DISABLE_TELEMETRY"]="1"
 ROOT=pathlib.Path(__file__).resolve().parent
 RATE=16000
 MIN_SAMPLES=1600
@@ -19,6 +22,11 @@ def wav(pcm):
     return struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",36+len(pcm),b"WAVE",b"fmt ",16,1,1,RATE,RATE*2,2,16,b"data",len(pcm))+pcm
 class Recognizer:
     def __init__(self):
+        # The VAD creates an ONNX Runtime session lazily. Disable its
+        # platform telemetry before importing faster-whisper or creating
+        # any session; failure (including API missing) fails closed.
+        import onnxruntime
+        onnxruntime.disable_telemetry_events()
         from faster_whisper import WhisperModel
         self.model=WhisperModel(str(ROOT/"model"),device="cpu",compute_type="int8",cpu_threads=2,num_workers=1,local_files_only=True)
     def transcribe(self,data):

@@ -113,6 +113,7 @@ void merge_settings(core::SystemSettingsValues& v, const Map& m) {
     get_int("agent_max_steps", v.agent_max_steps);
     get_int("agent_turn_min", v.agent_turn_min);
     get_int("dotdock_text_size", v.dotdock_text_size);
+    get_int("dotdock_idle", v.dotdock_idle);
 }
 
 }  // namespace
@@ -819,7 +820,7 @@ Result<void> App::start() {
             .save_display_setting = scenes ? std::function<bool(const char*,int,std::function<void(bool)>)>(
                 [impl,scenes](const char* key,int value,std::function<void(bool)> done){
                     return scenes->worker().submit([impl,key=std::string(key),value,done=std::move(done)]{
-                        const bool allowed=key=="brightness"||key=="screen_off_s"||key=="dotdock_text_size";
+                        const bool allowed=key=="brightness"||key=="screen_off_s"||key=="dotdock_text_size"||key=="dotdock_idle";
                         bool ok=false;
                         if(allowed){
                             auto r=impl->system_settings.set({{key,Value(value)}});

@@ -39,6 +39,8 @@ const KeySpec kBrightness{"brightness", "display", "brightness", Value(200),
                           [](const Value& v) { return int_in(v, 10, 255); }};
 const KeySpec kDotDockTextSize{"dotdock_text_size", "display", "dd_text_size", Value(0),
                                [](const Value& v) { return int_in(v, 0, 2); }};
+const KeySpec kDotDockIdle{"dotdock_idle", "display", "dd_idle", Value(0),
+                           [](const Value& v) { return int_in(v, 0, 1); }};
 const KeySpec kVolume{"volume", "audio", "volume", Value(60),
                       [](const Value& v) { return int_in(v, 0, 100); }};
 const KeySpec kScreenOff{
@@ -91,7 +93,7 @@ const KeySpec kNtpServers{"ntp_servers", "sys", "ntp", Value(kDefaultNtpServers)
 
 const KeySpec* const kKeys[] = {&kBrightness, &kVolume,     &kScreenOff,     &kLanguage,
                                 &kUtcOffset,  &kNtpServers, &kDeepAfter,     &kNotifyVol,
-                                &kTtsMute,    &kTime24h,    &kAgentMaxSteps, &kAgentTurnMin, &kDotDockTextSize};
+                                &kTtsMute,    &kTime24h,    &kAgentMaxSteps, &kAgentTurnMin, &kDotDockTextSize, &kDotDockIdle};
 
 const KeySpec* find_spec(std::string_view name) {
     for (const KeySpec* spec : kKeys) {
@@ -131,6 +133,7 @@ Map to_map(const SystemSettingsValues& values) {
         {"agent_max_steps", Value(values.agent_max_steps)},
         {"agent_turn_min", Value(values.agent_turn_min)},
         {"dotdock_text_size", Value(values.dotdock_text_size)},
+        {"dotdock_idle", Value(values.dotdock_idle)},
     };
 }
 
@@ -156,6 +159,7 @@ SystemSettingsValues SystemSettings::get() const {
     values.agent_max_steps = static_cast<int>(read(backend_, kAgentMaxSteps).as_int());
     values.agent_turn_min = static_cast<int>(read(backend_, kAgentTurnMin).as_int());
     values.dotdock_text_size = static_cast<int>(read(backend_, kDotDockTextSize).as_int());
+    values.dotdock_idle = static_cast<int>(read(backend_, kDotDockIdle).as_int());
     return values;
 }
 

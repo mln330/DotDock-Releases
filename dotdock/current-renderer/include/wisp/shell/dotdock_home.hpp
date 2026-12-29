@@ -11,6 +11,7 @@
 #include "wisp/shell/dotdock.hpp"
 #include "wisp/shell/dotdock_scene.hpp"
 #include "wisp/shell/dotdock_usage_glance.hpp"
+#include "wisp/shell/dotdock_runway.hpp"
 #include "wisp/shell/native_talk_control.hpp"
 namespace wisp::shell {
 // UI-thread owned appliance shell. Identity is presentation, never account authority.
@@ -18,12 +19,13 @@ class DotDockHome {
 public:
     void start(lv_obj_t* parent, const hal::ScreenShape& shape);
     void refresh();
+    void set_idle_standby(bool suspended);
     // Local Wi-Fi only; no Dot authority or account token. UI callback posts navigation.
     void set_wifi_setup(std::function<void()> open, std::function<bool()> connected);
     // UI-owned read of the settings cache; write queues one validated local
     // setting on the existing storage worker. No account/network authority.
-    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0; };
-    enum class DisplayPreference { Brightness, Timeout, TextSize };
+    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=0; };
+    enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards };
     void set_display_preferences(std::function<DisplayPreferences()> read,
                                  std::function<bool(DisplayPreference,int,std::function<void(bool)>)> write,
                                  std::string build_version);
@@ -104,7 +106,7 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);
@@ -131,6 +133,20 @@ private:
     void render_catchup(int width);
     void render_attention(int width,bool reminders);
     void render_needs_you(int width);
+    void render_allowance(int width);
+    dotdock::QuietSignal quiet_signal() const;
+    std::string quiet_caption(bool idle) const;
+    void refresh_idle_cards(uint64_t now);
+    void close_idle_cards();
+    static void idle_clicked(lv_event_t* event);
+    lv_obj_t* idle_overlay_=nullptr;
+    lv_obj_t* idle_title_=nullptr;
+    lv_obj_t* idle_value_=nullptr;
+    lv_obj_t* idle_detail_=nullptr;
+    lv_obj_t* idle_indicator_=nullptr;
+    uint64_t idle_started_=0,idle_dismissed_=0;
+    bool idle_suspended_=false;
+    std::string idle_key_;
     void render_item_detail(int width);
     void render_pairing_qa(int width);
     void render_display_preferences(int width);
@@ -143,7 +159,7 @@ private:
     uint64_t software_update_sample_=0;
     lv_obj_t* software_update_progress_=nullptr;
 
-    void refresh_display_preferences(uint64_t now);
+    void refresh_display_preferences(uint64_t now,bool force=false);
     void change_display_preference(DisplayPreference which,int value);
     int reading_font_px() const;
     // Compact cards have fixed touch geometry. Their data labels increase
@@ -156,7 +172,7 @@ private:
     std::string build_version_,display_save_status_;
     DisplayPreference pending_display_preference_=DisplayPreference::Brightness;
     int pending_display_value_=0;
-    uint64_t pending_display_until_=0;
+    uint64_t pending_display_until_=0,display_sample_ms_=0;
     std::shared_ptr<std::atomic<int>> pending_display_result_;
     void cancel_pairing_qa();
     std::function<void(PairAction,unsigned)> pairing_action_;
@@ -211,6 +227,7 @@ private:
     dotdock::Session session_;
     dotdock::SceneView generated_;
     dotdock::UsageGlance usage_;
+    dotdock::AllowanceRunway runway_;
     std::vector<WorkEntry> work_items_;
     struct CompletedEntry { std::string title, detail; };
     std::vector<CompletedEntry> completed_items_;

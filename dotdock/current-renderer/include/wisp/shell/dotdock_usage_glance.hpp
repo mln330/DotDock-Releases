@@ -21,6 +21,10 @@ public:
     int percent()const{return percent_;}
     uint64_t observed_age_seconds(uint64_t now_ms)const{return age_seconds(now_ms);}
     bool reset_elapsed(uint64_t now_ms)const{return available_&&age_seconds(now_ms)>=reset_;}
+    uint32_t reset_after_seconds()const{return reset_;}
+    uint32_t remaining_reset_seconds(uint64_t now_ms)const{
+        return available_&&!reset_elapsed(now_ms)?static_cast<uint32_t>(uint64_t(reset_)-age_seconds(now_ms)):0;
+    }
     // Reset countdown is only current when the measurement is fresh.
     std::string reset_label(uint64_t now_ms)const {
         if(state(now_ms)!=State::Fresh)return "Refresh needed";

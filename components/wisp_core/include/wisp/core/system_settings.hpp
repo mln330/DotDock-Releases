@@ -89,11 +89,12 @@ struct SystemSettingsValues {
     int agent_max_steps;
     int agent_turn_min;
     int dotdock_text_size=0;
+    int dotdock_idle=0; // Opt-in private-detail-free idle cards.
 };
 
 // {"brightness", "volume", "screen_off_s", "language", "utc_offset_min",
 // "ntp_servers", "deep_after_s", "notify_vol", "tts_mute",
-// "time_24h", "agent_max_steps", "agent_turn_min", "dotdock_text_size"}:
+// "time_24h", "agent_max_steps", "agent_turn_min", "dotdock_text_size", "dotdock_idle"}:
 // the shape of GET /settings and of the system.settings event payload.
 Map to_map(const SystemSettingsValues& values);
 

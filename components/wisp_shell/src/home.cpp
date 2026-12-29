@@ -364,12 +364,12 @@ bool Home::start() {
     dock_.set_display_preferences(deps_.display_settings ?
         std::function<DotDockHome::DisplayPreferences()>([read=deps_.display_settings]{
             const auto v=read();
-            return DotDockHome::DisplayPreferences{v.brightness,v.screen_off_s,v.dotdock_text_size};
+            return DotDockHome::DisplayPreferences{v.brightness,v.screen_off_s,v.dotdock_text_size,v.dotdock_idle};
         }):nullptr,
         deps_.set_display_setting ? std::function<bool(DotDockHome::DisplayPreference,int,std::function<void(bool)>)>(
             [write=deps_.set_display_setting](DotDockHome::DisplayPreference which,int value,std::function<void(bool)> done){
                 using P=DotDockHome::DisplayPreference;
-                return write(which==P::Brightness?"brightness":which==P::Timeout?"screen_off_s":"dotdock_text_size",value,std::move(done));
+                return write(which==P::Brightness?"brightness":which==P::Timeout?"screen_off_s":which==P::TextSize?"dotdock_text_size":"dotdock_idle",value,std::move(done));
             }):nullptr,
         deps_.build_version);
 #endif
@@ -389,6 +389,9 @@ void Home::stop() {
     alive_.reset();
     lv_timer_delete(timer_);
     timer_ = nullptr;
+#if defined(WISP_DOTDOCK) && defined(WISP_DOTDOCK_CURRENT_RENDERER)
+    dock_.set_idle_standby(true);
+#endif
     lv_obj_delete(screen_);  // frees the wisp with its object, and the fade
     screen_ = root_ = turn_box_ = heard_ = column_ = say_ = more_ = hint_ = summary_ = nullptr;
     rows_ = {};
@@ -507,6 +510,9 @@ void Home::refresh() {
     const uint64_t now = deps_.now_ms();
     last_refresh_ = now;
 #ifdef WISP_DOTDOCK
+#ifdef WISP_DOTDOCK_CURRENT_RENDERER
+    dock_.set_idle_standby(standby_.load());
+#endif
     dock_.refresh();
 #endif
 

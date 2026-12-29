@@ -40,6 +40,7 @@ TEST(SystemSettings, Defaults) {
     auto v = fx.settings.get();
     EXPECT_EQ(v.brightness, 200);
     EXPECT_EQ(v.dotdock_text_size, 0);
+    EXPECT_EQ(v.dotdock_idle,0);
     EXPECT_EQ(v.volume, 60);
     EXPECT_EQ(v.screen_off_s, 60);
     EXPECT_EQ(v.language, "zh");
@@ -52,7 +53,7 @@ TEST(SystemSettings, DotDockDisplayPreferencesSurviveReopen) {
     {
         JsonFileSettingsBackend store(file);
         SystemSettings settings(store,{});
-        ASSERT_TRUE(settings.set({{"brightness",128},{"screen_off_s",0},{"dotdock_text_size",2}}));
+        ASSERT_TRUE(settings.set({{"brightness",128},{"screen_off_s",0},{"dotdock_text_size",2},{"dotdock_idle",1}}));
     }
     JsonFileSettingsBackend store(file);
     SystemSettings reloaded(store, {});
@@ -60,6 +61,12 @@ TEST(SystemSettings, DotDockDisplayPreferencesSurviveReopen) {
     EXPECT_EQ(v.brightness,128);
     EXPECT_EQ(v.screen_off_s,0);
     EXPECT_EQ(v.dotdock_text_size,2);
+    EXPECT_EQ(v.dotdock_idle,1);
+    EXPECT_EQ(wisp::core::to_map(v).at("dotdock_idle"),wisp::Value(1));
+    EXPECT_EQ(Settings(store,"display").get_int("dd_idle",-1),1);
+    for(const auto& bad:{wisp::Value(-1),wisp::Value(2),wisp::Value(true),wisp::Value("1")})
+        EXPECT_FALSE(reloaded.set({{"dotdock_idle",bad}}));
+    EXPECT_EQ(reloaded.get().dotdock_idle,1);
     EXPECT_EQ(Settings(store, "display").get_int("dd_text_size",-1),2);
     EXPECT_EQ(wisp::core::to_map(v).at("dotdock_text_size"),wisp::Value(2));
     for (const wisp::Value& bad : {wisp::Value(-1),wisp::Value(3),wisp::Value("2"),wisp::Value(true)}) {
@@ -69,6 +76,8 @@ TEST(SystemSettings, DotDockDisplayPreferencesSurviveReopen) {
     EXPECT_EQ(reloaded.get().brightness,128);
     ASSERT_TRUE(Settings(store,"display").set("dd_text_size",wisp::Value(99)));
     EXPECT_EQ(reloaded.get().dotdock_text_size,0);
+    ASSERT_TRUE(Settings(store,"display").set("dd_idle",wisp::Value(99)));
+    EXPECT_EQ(reloaded.get().dotdock_idle,0);
 }
 
 // The time servers, stored as sys/ntp: one or two host names or IPv4
