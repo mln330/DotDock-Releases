@@ -89,10 +89,12 @@ class Worker:
         try:
             self.stage='asr_init';t=time.perf_counter();recognizer=model.result();timing('ASR model wait',t)
             self.stage='asr_inference';t=time.perf_counter();text=recognizer.transcribe(plain);timing('ASR inference',t)
-            if not text:raise ValueError('recognition')
             self.stage='post_asr_guard'
-            if not self.active(b):raise ValueError('recognition')
-            return {'box':box,'request_id':request,'text':text,'expires':b.expires}
+            if not self.active(b):raise ValueError('revoked')
+            # A valid claimed recording with no intelligible text is not an
+            # authorization failure. Return no transcript and allow a bounded
+            # retry hint on the same exact event. Never re-claim or invent speech.
+            return {'box':box,'request_id':request,'recognized':bool(text),'text':text if text else None,'expires':b.expires}
         finally:plain[:]=b'\0'*len(plain)
     def audio(self,box,request,spoken,expected):
         self.stage='audio_context';b,state=self.context(box,request)

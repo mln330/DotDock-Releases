@@ -24,7 +24,18 @@ class Recognizer:
     def transcribe(self,data):
         import numpy as np
         samples=np.frombuffer(decode(data),dtype="<i2").astype(np.float32)/32768
-        if float(np.sqrt(np.mean(samples*samples)))<0.002: return None
+        rms=float(np.sqrt(np.mean(samples*samples)))
+        if os.getenv("DD_TIMING")=="1":
+            # Only broad signal diagnostics, no samples, transcript or recording persistence.
+            band="very_low" if rms<0.002 else "quiet" if rms<0.008 else "normal"
+            print(f"TIMING ASR audio_duration_ms={len(samples)*1000//RATE} signal={band}",file=sys.stderr,flush=True)
+        if rms<0.002: return None
+        # Improve quiet real microphone input without raising noise-only input
+        # past the minimum signal gate. Keep the same conservative VAD and
+        # confidence thresholds; do not force a transcript from silence.
+        if rms<0.02:
+            gain=min(3.0,0.02/rms)
+            samples=np.clip(samples*gain,-1.0,1.0)
         segments,_=self.model.transcribe(samples,language="en",beam_size=3,temperature=0,condition_on_previous_text=False,without_timestamps=True,vad_filter=True,
             vad_parameters={"min_speech_duration_ms":150,"min_silence_duration_ms":250,"speech_pad_ms":150})
         ss=list(segments)
