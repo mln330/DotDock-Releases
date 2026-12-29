@@ -118,7 +118,7 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask, IdleCategories, IdleDelay };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask, IdleCategories, IdleDelay, SiteLinkReview };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);

@@ -464,7 +464,7 @@ void DotDockHome::set_durable_device_link(bool active){
 void DotDockHome::set_durable_site_selector(std::function<bool(std::string)> request){site_selector_=std::move(request);shown_key_.clear();if(root_)refresh();}
 void DotDockHome::set_durable_site_save_result(bool ok){
     if(!site_saving_)return;
-    site_saving_=ok;site_error_=ok?"Saved. Restarting DotDock…":"Could not save. Keep the current account Site and retry.";
+    site_saving_=ok;site_error_=ok?"Saved. Restarting DotDock…":"Could not save. Try again.";
     shown_key_.clear();if(root_)refresh();
 }
 void DotDockHome::site_text_changed(lv_event_t* e){
@@ -510,7 +510,7 @@ void DotDockHome::render_pairing_qa(int w){
     if(pairing_state_==PairUi::Offer){
         auto* qr=lv_qrcode_create(content_);lv_qrcode_set_size(qr,188);lv_qrcode_set_dark_color(qr,lv_color_black());lv_qrcode_set_light_color(qr,lv_color_white());lv_qrcode_set_quiet_zone(qr,true);lv_obj_set_pos(qr,(w-188)/2,78);
         if(lv_qrcode_update(qr,pairing_public_.data(),static_cast<uint32_t>(pairing_public_.size()))!=LV_RESULT_OK){lv_obj_delete(qr);label(content_,16,80,w-32,"Offer cannot be displayed",20,orange);}
-        label(content_,16,270,w-32,"Scan offer on phone. Expires in 5 minutes.",16,muted,true);
+        label(content_,16,270,w-32,durable_pairing_?"Scan pairing QR. Expires in 5 minutes.":"Scan offer on phone. Expires in 5 minutes.",16,muted,true);
     }else if(pairing_state_==PairUi::Compare){
         label(content_,16,87,w-32,"Compare both codes",20,teal,true);
         label(content_,16,132,w-32,pairing_public_,28,text,true);
@@ -689,16 +689,13 @@ void DotDockHome::action(unsigned id) {
         shown_key_.clear();refresh();return;
     }
     if(id==894&&page_==Page::Generated&&apps_linked_&&opened_app_>=0){app_change(AppsAction::Remove,static_cast<unsigned>(opened_app_),{});page_=Page::Apps;clear_app_reply();shown_key_.clear();refresh();return;}
-    if(id==314&&(page_==Page::Details||page_==Page::Home)&&!durable_device_link_&&site_selector_){
+    if(id==314&&(page_==Page::Details||page_==Page::Home||page_==Page::SiteLinkReview)&&!durable_device_link_&&site_selector_){
         site_draft_="https://";site_error_.clear();
-#ifdef DOTDOCK_SETUP_GUIDE_URL
         page_=Page::SiteHelp;
-#else
-        page_=Page::SiteEntry;
-#endif
         shown_key_.clear();refresh();return;
     }
-    if(id==318&&page_==Page::SiteHelp&&site_selector_){page_=Page::SiteEntry;shown_key_.clear();refresh();return;}
+    if(id==319&&page_==Page::SiteHelp&&site_selector_&&!durable_device_link_&&pairing_action_&&!pairing_origin_.empty()){page_=Page::SiteLinkReview;shown_key_.clear();refresh();return;}
+    if(id==318&&page_==Page::SiteHelp&&site_selector_&&!durable_device_link_){page_=Page::SiteEntry;shown_key_.clear();refresh();return;}
     if(id==316&&page_==Page::SiteHelp){page_=Page::Details;shown_key_.clear();refresh();return;}
     if(id==315&&page_==Page::SiteEntry&&site_selector_){
         if(!pairing_qa_origin(site_draft_)||site_draft_.find("dotdock-device-link-commissioning")!=std::string::npos||site_draft_.find("dotdock-display-test-lab")!=std::string::npos){site_error_="Enter a complete https://…chatgpt.site origin only.";shown_key_.clear();refresh();return;}
@@ -707,7 +704,7 @@ void DotDockHome::action(unsigned id) {
     if(id==316&&page_==Page::SiteEntry){site_draft_.clear();site_error_.clear();page_=Page::Details;shown_key_.clear();refresh();return;}
     if(id==316&&page_==Page::SiteReview){site_error_.clear();page_=Page::SiteEntry;shown_key_.clear();refresh();return;}
     if(id==317&&page_==Page::SiteReview&&site_selector_&&!durable_device_link_&&pairing_qa_origin(site_draft_)){
-        site_saving_=site_selector_(site_draft_);site_error_=site_saving_?"Saving…":"Could not queue save. Try again.";
+        site_saving_=site_selector_(site_draft_);site_error_=site_saving_?"Saving…":"Could not queue save.";
         shown_key_.clear();refresh();return;
     }
 
@@ -743,7 +740,9 @@ void DotDockHome::action(unsigned id) {
         }
         set_durable_voice_state(DurableVoiceUi::Connecting);pairing_action_(PairAction::Sample,pairing_generation_);return;
     }
-    if(id==306&&pairing_action_&&wifi_ready_&&(page_!=Page::Pairing||pairing_state_==PairUi::Failed)){
+    if(id==306&&pairing_action_&&wifi_ready_&&!durable_device_link_&&
+       ((page_==Page::Pairing&&pairing_state_==PairUi::Failed)||
+        (site_selector_?page_==Page::SiteLinkReview:(page_==Page::Details||page_==Page::Home)))){
         cancel_pairing_qa();page_=Page::Pairing;pairing_state_=PairUi::Starting;pairing_action_(PairAction::Begin,pairing_generation_);shown_key_.clear();refresh();return;
     }
     if(id==307&&page_==Page::Pairing&&pairing_state_==PairUi::Compare){pairing_state_=PairUi::Confirming;pairing_public_.clear();pairing_action_(PairAction::CompareConfirmed,pairing_generation_);shown_key_.clear();refresh();return;}
@@ -1043,7 +1042,7 @@ void DotDockHome::render_work_summary(int w) {
 #else
     const bool needsSecureSetup=false;
 #endif
-    auto* ask=button(content_,14,300,recording?w-114:w-28,49,"",needWifi?305:cancellable?896:linkedVoice?310:canPair?306:needsSecureSetup?(site_selector_?314:303):1,this,clicked,recording?0xDDA06A:voiceRetry?0xDDA06A:voiceBusy?surface:needsSecureSetup?surface:needWifi||canTalk||canPair||linkedVoice?teal:0x4A515A);
+    auto* ask=button(content_,14,300,recording?w-114:w-28,49,"",needWifi?305:cancellable?896:linkedVoice?310:canPair?(durable_pairing_&&site_selector_?314:306):needsSecureSetup?(site_selector_?314:303):1,this,clicked,recording?0xDDA06A:voiceRetry?0xDDA06A:voiceBusy?surface:needsSecureSetup?surface:needWifi||canTalk||canPair||linkedVoice?teal:0x4A515A);
     lv_obj_set_style_radius(ask,23,0);
     label(ask,recording?6:needWifi||canPair||needsSecureSetup?16:53,cancellable?2:8,recording?w-126:needWifi||canPair||needsSecureSetup?w-60:w-90,needWifi?"Set up Wi-Fi":linkedVoice?voiceText:canPair?(durable_pairing_?"Link your Dot":"Test secure link"):needsSecureSetup?(site_selector_?"Choose account Site":"Dot setup required"):canTalk?"Talk to "+name_:status_linked_?"Voice offline":"Link your Dot",(needsSecureSetup||(linkedVoice&&(voiceRetry||voiceBusy)))?20:24,voiceBusy||needsSecureSetup?muted:needWifi||canTalk||canPair||linkedVoice?bg:muted,true);
     if(!needWifi){
@@ -1889,7 +1888,7 @@ void DotDockHome::render() {
     const unsigned selected = routine?(routine_return_==Page::Apps?1u:2u):
         page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated || page_==Page::ManageApps ? 1
         : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate || page_==Page::IdleCategories || page_==Page::IdleDelay ||
-          page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp                 ? 3
+          page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp || page_==Page::SiteLinkReview                 ? 3
         : page_ == Page::Work || page_ == Page::Completed || page_ == Page::Daily || page_ == Page::ReportDetail || page_==Page::Allowance ? 0
         : page_ == Page::ItemDetail ? ((detail_return_==Page::Work||detail_return_==Page::Completed)?0:2)
         : page_ == Page::Blockers || page_ == Page::Reminders || page_ == Page::Actions || page_ == Page::MessageUpdates ? 2
@@ -1922,14 +1921,46 @@ void DotDockHome::render() {
     if (page_ == Page::Pairing){render_pairing_qa(w);return;}
     if(page_==Page::SiteHelp){
         label(content_,16,8,w-32,"Set up with your Dot",24);
-        label(content_,16,41,w-32,"Scan for the agent setup guide.",16,muted,true);
+        label(content_,16,41,w-32,"Scan this public setup guide.",16,muted,true);
 #ifdef DOTDOCK_SETUP_GUIDE_URL
         constexpr std::string_view guide=DOTDOCK_SETUP_GUIDE_URL;
-        auto* qr=lv_qrcode_create(content_);lv_qrcode_set_size(qr,172);lv_qrcode_set_dark_color(qr,lv_color_black());lv_qrcode_set_light_color(qr,lv_color_white());lv_qrcode_set_quiet_zone(qr,true);lv_obj_set_pos(qr,(w-172)/2,76);
+        auto* qr=lv_qrcode_create(content_);lv_qrcode_set_size(qr,172);lv_qrcode_set_dark_color(qr,lv_color_black());lv_qrcode_set_light_color(qr,lv_color_white());lv_qrcode_set_quiet_zone(qr,true);lv_obj_set_pos(qr,(w-172)/2,70);
         if(lv_qrcode_update(qr,guide.data(),static_cast<uint32_t>(guide.size()))!=LV_RESULT_OK){lv_obj_delete(qr);label(content_,16,86,w-32,"Open the DotDock repo setup guide.",18,orange,true);}
+#else
+        label(content_,16,104,w-32,"Open your DotDock repository docs/DOT-AGENT-SETUP.md on GitHub.",18,orange,true);
 #endif
-        label(content_,16,253,w-32,"Ask your own Dot for its secure Site address.",16,muted,true);
-        const int bw=(w-40)/2;button(content_,16,308,bw,46,"Back",316,this,clicked);button(content_,24+bw,308,bw,46,"Enter Site",318,this,clicked,teal);
+        label(content_,16,249,w-32,"Give the guide to your own Dot. Ask it to set up DotDock.",16,muted,true);
+        const int bw=(w-40)/2;
+        if(pairing_origin_.empty()){
+            button(content_,16,308,bw,46,"Back",316,this,clicked);
+            button(content_,24+bw,308,bw,46,"Enter Site",318,this,clicked,teal);
+        }else{
+            button(content_,16,308,bw,46,"Enter new Site",318,this,clicked,teal);
+            button(content_,24+bw,308,bw,46,"Use saved Site",319,this,clicked);
+        }
+        return;
+    }
+    const auto site_address_panel=[&](const std::string& origin){
+        auto* address=box(content_,16,81,w-32,118,surface,12);
+        lv_obj_add_flag(address,LV_OBJ_FLAG_SCROLLABLE);lv_obj_add_flag(address,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(address,LV_OBJ_FLAG_SCROLL_MOMENTUM);
+        lv_obj_remove_flag(address,LV_OBJ_FLAG_SCROLL_ELASTIC);
+        lv_obj_set_scroll_dir(address,LV_DIR_VER);
+        lv_obj_set_scrollbar_mode(address,LV_SCROLLBAR_MODE_AUTO);
+        lv_obj_set_style_width(address,3,LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_color(address,aurora::rgb(teal),LV_PART_SCROLLBAR);
+        lv_obj_set_style_bg_opa(address,LV_OPA_COVER,LV_PART_SCROLLBAR);
+        label(address,8,8,w-56,origin,16,teal,true);
+    };
+    if(page_==Page::SiteLinkReview){
+        label(content_,16,8,w-32,"Is this your Dot's Site?",24);
+        label(content_,16,47,w-32,"Review the address. Scroll if needed.",16,muted,true);
+        site_address_panel(pairing_origin_);
+        label(content_,16,209,w-32,"Only continue if your own Dot gave you this exact Site. If this dock belonged to someone else, set up a new Site instead.",16,muted,true);
+        const int bw=(w-40)/2;
+        button(content_,16,308,bw,46,"Change Site",314,this,clicked,teal);
+        auto* proceed=button(content_,24+bw,308,bw,46,"Pair my Site",306,this,clicked);
+        if(!wifi_ready_||!pairing_action_||durable_device_link_)lv_obj_add_state(proceed,LV_STATE_DISABLED);
         return;
     }
     if(page_==Page::SiteEntry){
@@ -1949,9 +1980,10 @@ void DotDockHome::render() {
     }
     if(page_==Page::SiteReview){
         label(content_,16,8,w-32,"Confirm new Site",24);
-        label(content_,16,52,w-32,site_draft_,16,teal,true);
-        label(content_,16,146,w-32,"Only continue if your own Dot gave you this exact secure gateway. DotDock will restart. Wi-Fi and display settings stay.",16,muted,true);
-        if(!site_error_.empty())label(content_,16,250,w-32,site_error_,16,site_saving_?muted:orange,true);
+        label(content_,16,47,w-32,"Review the address. Scroll if needed.",16,muted,true);
+        site_address_panel(site_draft_);
+        label(content_,16,209,w-32,"Use only the exact Site your own Dot gave you. Restart keeps Wi-Fi and display settings.",16,muted,true);
+        if(!site_error_.empty())label(content_,16,278,w-32,site_error_,16,site_saving_?muted:orange,true);
         if(!site_saving_){const int bw=(w-40)/2;button(content_,16,308,bw,46,"Back",316,this,clicked);button(content_,24+bw,308,bw,46,"Use this Site",317,this,clicked,teal);}
         return;
     }
@@ -2216,7 +2248,7 @@ void DotDockHome::render() {
         else{label(content_,20,179,w-40,status_linked_?"Dashboard: Live":"Dashboard: Not synced",16,muted);label(content_,20,218,w-40,durable_device_link_?"Voice: Linked":"Voice: Offline",16,muted);}
         if(durable_pairing_&&durable_device_link_)button(content_,16,265,w-32,48,"Unlink account",311,this,clicked);
         else if(site_selector_){
-            if(wifi_ready_&&!pairing_origin_.empty())button(content_,16,251,w-32,46,"Link your Dot",306,this,clicked,teal);
+            if(wifi_ready_)button(content_,16,251,w-32,46,"Link your Dot",314,this,clicked,teal);
             else if(!wifi_ready_)button(content_,16,251,w-32,46,"Set up Wi-Fi",305,this,clicked);
             button(content_,16,303,w-32,46,"Change account Site",314,this,clicked);
         }
