@@ -42,6 +42,7 @@ TEST(SystemSettings, Defaults) {
     EXPECT_EQ(v.dotdock_text_size, 0);
     EXPECT_EQ(v.dotdock_idle,1);
     EXPECT_EQ(v.dotdock_idle_categories,23);
+    EXPECT_EQ(v.dotdock_idle_delay_s,120);
     EXPECT_EQ(v.volume, 60);
     EXPECT_EQ(v.screen_off_s, 60);
     EXPECT_EQ(v.language, "zh");
@@ -85,6 +86,38 @@ TEST(SystemSettings, DotDockDisplayPreferencesSurviveReopen) {
     {JsonFileSettingsBackend reopened(file);SystemSettings persisted(reopened,{});EXPECT_EQ(persisted.get().dotdock_idle,0);}
     ASSERT_TRUE(Settings(store,"display").set("dd_idle",wisp::Value(99)));
     EXPECT_EQ(reloaded.get().dotdock_idle,1);
+}
+
+TEST(SystemSettings, DotDockIdleDelayMigrationAndPersistence) {
+    const auto file=(wisp::test::temp_dir() / "dotdock-delay.json").string();
+    {
+        JsonFileSettingsBackend store(file);
+        SystemSettings settings(store,{});
+        ASSERT_TRUE(settings.set({{"screen_off_s",15},{"dotdock_idle",0},{"dotdock_idle_categories",93}}));
+        EXPECT_EQ(Settings(store,"display").get_int("dd_idle_delay",-1),-1);
+    }
+    {
+        JsonFileSettingsBackend store(file);
+        SystemSettings settings(store,{});
+        EXPECT_EQ(settings.get().dotdock_idle_delay_s,120);
+        EXPECT_EQ(settings.get().screen_off_s,15);
+        EXPECT_EQ(settings.get().dotdock_idle,0);
+        EXPECT_EQ(settings.get().dotdock_idle_categories,93);
+        for(int sec:{120,180,300,600,900,1800}){
+            ASSERT_TRUE(settings.set({{"dotdock_idle_delay_s",sec}}));
+            EXPECT_EQ(settings.get().dotdock_idle_delay_s,sec);
+        }
+        for(const auto& bad:{wisp::Value(0),wisp::Value(12),wisp::Value(60),wisp::Value(true),wisp::Value("60")})
+            EXPECT_FALSE(settings.set({{"dotdock_idle_delay_s",bad}}));
+    }
+    JsonFileSettingsBackend store(file);
+    SystemSettings reopened(store,{});
+    EXPECT_EQ(reopened.get().dotdock_idle_delay_s,1800);
+    EXPECT_EQ(wisp::core::to_map(reopened.get()).at("dotdock_idle_delay_s"),wisp::Value(1800));
+    EXPECT_EQ(Settings(store,"display").get_int("dd_idle_delay",-1),1800);
+    EXPECT_EQ(reopened.get().screen_off_s,15);
+    ASSERT_TRUE(Settings(store,"display").set("dd_idle_delay",wisp::Value(12)));
+    EXPECT_EQ(reopened.get().dotdock_idle_delay_s,120);
 }
 
 // The time servers, stored as sys/ntp: one or two host names or IPv4

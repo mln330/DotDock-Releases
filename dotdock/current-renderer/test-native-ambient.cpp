@@ -26,7 +26,7 @@ int main(){
  auto* touch=lv_indev_create();lv_indev_set_type(touch,LV_INDEV_TYPE_POINTER);lv_indev_set_display(touch,d);lv_indev_set_read_cb(touch,input);
  bool wifi=true;H home;home.start(screen,{wisp::hal::ScreenShapeKind::Rect,320,480,0});home.set_wifi_setup([]{},[&]{return wifi;});home.set_durable_pairing([](H::PairAction,unsigned){},"https://fixture.chatgpt.site");home.set_durable_device_link(true);
  std::vector<H::NativeAudioGesture> events;home.set_native_audio_gesture([&](auto e){events.push_back(e);return true;});
- H::DisplayPreferences prefs;home.set_display_preferences([&]{return prefs;},[&](H::DisplayPreference p,int v,std::function<void(bool)> done){if(p==H::DisplayPreference::IdleCards)prefs.idle_cards=v;done(true);return true;},"dd5-1.0.4");
+ H::DisplayPreferences prefs;prefs.timeout_s=0;home.set_display_preferences([&]{return prefs;},[&](H::DisplayPreference p,int v,std::function<void(bool)> done){if(p==H::DisplayPreference::IdleCards)prefs.idle_cards=v;done(true);return true;},"dd5-1.0.4");
  home.set_status_link(true);home.set_clock_text("07:42","TUE, DEC 29");
  const char* status=R"({"version":1,"work":[{"title":"Private project","detail":"Not on idle","blocked":true}],"reminders":[],"actions":[],"reports":[],"usage":{"label":"Work/Codex weekly","percent":62,"reset_seconds":360000}})";
  assert(home.apply_status_snapshot(status,7200000,0));
@@ -44,7 +44,7 @@ int main(){
  tap(40,450);now+=20000;home.refresh();assert(!label(screen,"Tap anywhere to return"));
  tap(285,450);tap(135,260);tap(150,359); // owner enables again
  assert(prefs.idle_cards==1);
- tap(40,450); now+=12300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);
+ tap(40,450); now+=120300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);
  auto* root=lv_obj_get_child(screen,0);auto* cover=lv_obj_get_child(root,-1);
  assert(label(cover,"YOUR DESK")&&label(cover,"07:42")&&!label(cover,"Private project"));
  now+=8100;home.refresh();assert(label(cover,"NEEDS YOU")&&label(cover,"1")&&!label(cover,"Private project"));
@@ -57,17 +57,12 @@ int main(){
  ota.busy=false;ota.checking=false;now+=300;home.refresh();
  step(170,389,true);assert(events.empty());step(170,389,false);assert(events.empty()); // consumed wake touch
  tap(170,389);assert(events.size()==1&&events.back()==H::NativeAudioGesture::Start);
- home.cancel_native_audio_recording();home.set_durable_voice_state(H::DurableVoiceUi::Idle);now+=12300;home.refresh();
+ home.cancel_native_audio_recording();home.set_durable_voice_state(H::DurableVoiceUi::Idle);now+=120300;home.refresh();
  home.set_idle_standby(true);assert(!label(screen,"Tap anywhere to return"));now+=50000;home.refresh();assert(!label(screen,"Tap anywhere to return"));home.set_idle_standby(false);home.refresh();assert(!label(screen,"Tap anywhere to return"));
- // Shortest actual native screen timeout shows a full three-card cycle before standby.
- prefs.timeout_s=15;now+=3900;home.refresh();lv_obj_update_layout(screen);
- cover=lv_obj_get_child(root,-1);
- assert(label(cover,"YOUR DESK"));
- const auto period=wisp::shell::dotdock::idle_card_period_ms(15);
- now+=period;home.refresh();assert(label(cover,"NEEDS YOU"));
- now+=period;home.refresh();assert(label(cover,"WORK/CODEX WEEKLY"));
- home.set_idle_standby(true);assert(!label(screen,"Tap anywhere to return"));
- home.set_idle_standby(false);prefs.timeout_s=60;now+=1000;home.refresh();
+ // Shortest actual native timeout must not shorten the chosen delay.
+ prefs.timeout_s=15;now+=121000;home.refresh();lv_obj_update_layout(screen);
+ assert(!label(screen,"Tap anywhere to return"));
+ home.set_idle_standby(true);home.set_idle_standby(false);prefs.timeout_s=60;now+=1000;home.refresh();
  // Full native Settings includes the physical OTA row: drag over controls, never activate them.
  tap(285,450);assert(label(screen,"Settings"));
  auto* list=lv_obj_get_parent(action_obj(screen,304));

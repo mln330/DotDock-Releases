@@ -43,6 +43,8 @@ const KeySpec kDotDockIdle{"dotdock_idle", "display", "dd_idle", Value(1),
                            [](const Value& v) { return int_in(v, 0, 1); }};
 const KeySpec kDotDockIdleCategories{"dotdock_idle_categories", "display", "dd_idle_cat", Value(23),
                            [](const Value& v) { return int_in(v, 0, 127); }};
+const KeySpec kDotDockIdleDelay{"dotdock_idle_delay_s", "display", "dd_idle_delay", Value(120),
+                           [](const Value& v) { if(v.type()!=Value::Type::Int)return false;const auto s=v.as_int();return s==120||s==180||s==300||s==600||s==900||s==1800; }};
 const KeySpec kVolume{"volume", "audio", "volume", Value(60),
                       [](const Value& v) { return int_in(v, 0, 100); }};
 const KeySpec kScreenOff{
@@ -95,7 +97,7 @@ const KeySpec kNtpServers{"ntp_servers", "sys", "ntp", Value(kDefaultNtpServers)
 
 const KeySpec* const kKeys[] = {&kBrightness, &kVolume,     &kScreenOff,     &kLanguage,
                                 &kUtcOffset,  &kNtpServers, &kDeepAfter,     &kNotifyVol,
-                                &kTtsMute,    &kTime24h,    &kAgentMaxSteps, &kAgentTurnMin, &kDotDockTextSize, &kDotDockIdle, &kDotDockIdleCategories};
+                                &kTtsMute,    &kTime24h,    &kAgentMaxSteps, &kAgentTurnMin, &kDotDockTextSize, &kDotDockIdle, &kDotDockIdleCategories, &kDotDockIdleDelay};
 
 const KeySpec* find_spec(std::string_view name) {
     for (const KeySpec* spec : kKeys) {
@@ -137,6 +139,7 @@ Map to_map(const SystemSettingsValues& values) {
         {"dotdock_text_size", Value(values.dotdock_text_size)},
         {"dotdock_idle", Value(values.dotdock_idle)},
         {"dotdock_idle_categories", Value(values.dotdock_idle_categories)},
+        {"dotdock_idle_delay_s", Value(values.dotdock_idle_delay_s)},
     };
 }
 
@@ -163,6 +166,7 @@ SystemSettingsValues SystemSettings::get() const {
     values.agent_turn_min = static_cast<int>(read(backend_, kAgentTurnMin).as_int());
     values.dotdock_text_size = static_cast<int>(read(backend_, kDotDockTextSize).as_int());
     values.dotdock_idle = static_cast<int>(read(backend_, kDotDockIdle).as_int());
+    values.dotdock_idle_delay_s = static_cast<int>(read(backend_, kDotDockIdleDelay).as_int());
     values.dotdock_idle_categories = static_cast<int>(read(backend_, kDotDockIdleCategories).as_int());
     return values;
 }

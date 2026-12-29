@@ -364,12 +364,12 @@ bool Home::start() {
     dock_.set_display_preferences(deps_.display_settings ?
         std::function<DotDockHome::DisplayPreferences()>([read=deps_.display_settings]{
             const auto v=read();
-            return DotDockHome::DisplayPreferences{v.brightness,v.screen_off_s,v.dotdock_text_size,v.dotdock_idle,v.dotdock_idle_categories};
+            return DotDockHome::DisplayPreferences{v.brightness,v.screen_off_s,v.dotdock_text_size,v.dotdock_idle,v.dotdock_idle_categories,v.dotdock_idle_delay_s};
         }):nullptr,
         deps_.set_display_setting ? std::function<bool(DotDockHome::DisplayPreference,int,std::function<void(bool)>)>(
             [write=deps_.set_display_setting](DotDockHome::DisplayPreference which,int value,std::function<void(bool)> done){
                 using P=DotDockHome::DisplayPreference;
-                return write(which==P::Brightness?"brightness":which==P::Timeout?"screen_off_s":which==P::TextSize?"dotdock_text_size":which==P::IdleCards?"dotdock_idle":"dotdock_idle_categories",value,std::move(done));
+                return write(which==P::Brightness?"brightness":which==P::Timeout?"screen_off_s":which==P::TextSize?"dotdock_text_size":which==P::IdleCards?"dotdock_idle":which==P::IdleDelay?"dotdock_idle_delay_s":"dotdock_idle_categories",value,std::move(done));
             }):nullptr,
         deps_.build_version);
 #endif

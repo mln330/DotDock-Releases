@@ -19,7 +19,7 @@ int main(){
  lv_init();lv_tick_set_cb(tick);auto* d=lv_display_create(320,480);lv_display_set_color_format(d,LV_COLOR_FORMAT_RGB565);lv_display_set_buffers(d,pixels,nullptr,sizeof pixels,LV_DISPLAY_RENDER_MODE_FULL);lv_display_set_flush_cb(d,flush);lv_display_set_default(d);lv_sysmon_hide_performance(d);lv_display_set_theme(d,wisp::ui::detail::install_theme(d,wisp::ui::default_font()));
  auto* screen=lv_display_get_screen_active(d);lv_theme_apply(screen);auto* touch=lv_indev_create();lv_indev_set_type(touch,LV_INDEV_TYPE_POINTER);lv_indev_set_display(touch,d);lv_indev_set_read_cb(touch,input);
  H home;bool wifi=true;home.start(screen,{wisp::hal::ScreenShapeKind::Rect,320,480,0});home.set_wifi_setup([]{},[&]{return wifi;});home.set_durable_pairing([](H::PairAction,unsigned){},"https://fixture-only.chatgpt.site");home.set_durable_device_link(true);home.set_apps_state(0,{},1,true,1798552800000ULL);home.set_status_link(true);
- H::DisplayPreferences prefs;std::vector<H::NativeAudioGesture> gestures;home.set_native_audio_gesture([&](auto g){gestures.push_back(g);return true;});
+ H::DisplayPreferences prefs;prefs.timeout_s=0;std::vector<H::NativeAudioGesture> gestures;home.set_native_audio_gesture([&](auto g){gestures.push_back(g);return true;});
  home.set_display_preferences([&]{return prefs;},[&](H::DisplayPreference p,int v,std::function<void(bool)> done){if(p==H::DisplayPreference::IdleCategories)prefs.idle_categories=v;done(true);return true;},"fixture");
  auto step=[&](int x,int y,bool down){tx=x;ty=y;pressed=down;clockms+=30;lv_indev_read(touch);home.refresh();lv_timer_handler();lv_obj_update_layout(screen);lv_refr_now(d);};
  auto tap=[&](int x,int y){step(x,y,true);step(x,y,false);};
@@ -34,19 +34,19 @@ int main(){
  // Synthetic-only trusted hook fixture. No live gateway or data source.
  const std::string feed=R"({"version":1,"cards":[{"id":"1a2b3c4d5e6f7788","kind":"trend","observed_ms":1798552700000,"expires_ms":1798556400000,"metric":"action-lifecycle","tz":"PT","days":[{"date":"2026-12-23","start_ms":1798012800000,"end_ms":1798099200000,"opened":null,"closed":null},{"date":"2026-12-24","start_ms":1798099200000,"end_ms":1798185600000,"opened":2,"closed":1},{"date":"2026-12-25","start_ms":1798185600000,"end_ms":1798272000000,"opened":0,"closed":0},{"date":"2026-12-26","start_ms":1798272000000,"end_ms":1798358400000,"opened":3,"closed":2},{"date":"2026-12-27","start_ms":1798358400000,"end_ms":1798444800000,"opened":1,"closed":2},{"date":"2026-12-28","start_ms":1798444800000,"end_ms":1798531200000,"opened":3,"closed":4},{"date":"2026-12-29","start_ms":1798531200000,"end_ms":1798617600000,"opened":2,"closed":3}]},{"id":"2a2b3c4d5e6f7788","kind":"headline","observed_ms":1798552700000,"expires_ms":1798556400000,"topic":"making","headline":"Public fixture headline","why":"Public reason it matters","publisher":"Fixture publisher","published_ms":1798549200000},{"id":"3a2b3c4d5e6f7788","kind":"idea","observed_ms":1798552700000,"expires_ms":1798556400000,"topic":"making","title":"Try a small calibration coupon","detail":"Test the fit before printing the whole part"}]})";
  assert(home.apply_idle_snapshot(feed,1798552800000ULL,1798556400000ULL,1798552800000ULL+clockms-100));
- clockms+=12300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);assert(find(cover(),"NEEDS YOU")&&find(cover(),"1")&&!find(cover(),"Private project title"));
+ clockms+=120300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);assert(find(cover(),"NEEDS YOU")&&find(cover(),"1")&&!find(cover(),"Private project title"));
  clockms+=8000;home.refresh();assert(find(cover(),"DAY IN MOTION")&&find(cover(),"2 opened · 3 closed")&&find(cover(),"—")&&find(cover(),"0"));snap("trend-dark");
  clockms+=8000;home.refresh();assert(find(cover(),"WORTH A LOOK")&&find(cover(),"Public fixture headline"));snap("headline-dark");
  clockms+=8000;home.refresh();assert(find(cover(),"IDEA FOR YOU")&&find(cover(),"Try a small calibration coupon"));snap("idea-dark");
  clockms+=8000;home.refresh();assert(find(cover(),"NEXT FROM DOT")&&!find(cover(),"Private reminder title"));
  clockms+=8000;home.refresh();assert(find(cover(),"CATCH-UP")&&find(cover(),"1"));
- // More selected cards than a finite timeout can display: next idle session resumes after the last card.
- home.set_idle_standby(true);home.set_idle_standby(false);clockms+=12300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);assert(find(cover(),"ACTIVE WORK")||find(cover(),"YOUR DESK"));
+ // After standby, next idle session resumes after the last card.
+ home.set_idle_standby(true);home.set_idle_standby(false);clockms+=120300;home.refresh();lv_obj_update_layout(screen);lv_refr_now(d);assert(find(cover(),"ACTIVE WORK")||find(cover(),"YOUR DESK"));
  home.clear_idle_snapshot();assert(find(cover(),"Tap anywhere to return")&&!find(cover(),"Public fixture headline")&&!find(cover(),"Private project title"));
  step(170,389,true);assert(gestures.empty());step(170,389,false);assert(gestures.empty());tap(170,389);assert(gestures.size()==1&&gestures.back()==H::NativeAudioGesture::Start);
  home.cancel_native_audio_recording();home.set_durable_voice_state(H::DurableVoiceUi::Idle);
  home.set_idle_standby(true);assert(!find(screen,"Tap anywhere to return"));home.set_idle_standby(false);
- home.set_light_theme(true);prefs.text_size=2;clockms+=12300;home.refresh();assert(find(cover(),"Tap anywhere to return"));
+ home.set_light_theme(true);prefs.text_size=2;clockms+=120300;home.refresh();assert(find(cover(),"Tap anywhere to return"));
  auto recorded=feed;recorded.replace(recorded.find("action-lifecycle"),16,"recorded-work-completions");for(size_t at=0;(at=recorded.find("\"opened\":",at))!=std::string::npos;){at+=9;auto end=recorded.find(',',at);recorded.replace(at,end-at,"null");}
  recorded.insert(recorded.size()-2,R"(,{"id":"4a2b3c4d5e6f7788","kind":"metric","observed_ms":1798552700000,"expires_ms":1798556400000,"metric":"open-user-actions","value":5})");
  assert(home.apply_idle_snapshot(recorded,1798552800000ULL,1798556400000ULL,1798552800000ULL+clockms-100));

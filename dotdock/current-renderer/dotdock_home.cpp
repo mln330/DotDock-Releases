@@ -543,6 +543,7 @@ int display_pref_value(const DotDockHome::DisplayPreferences& p,DotDockHome::Dis
     if(which==Preference::Timeout)return p.timeout_s;
     if(which==Preference::TextSize)return p.text_size;
     if(which==Preference::IdleCategories)return p.idle_categories;
+    if(which==Preference::IdleDelay)return p.idle_delay_s;
     return p.idle_cards;
 }
 }
@@ -567,8 +568,9 @@ void DotDockHome::refresh_display_preferences(uint64_t now,bool force){
     current.text_size=std::clamp(current.text_size,0,2);
     current.idle_cards=std::clamp(current.idle_cards,0,1);
     current.idle_categories=std::clamp(current.idle_categories,0,int(dotdock::IdleMask));
+    if(!dotdock::valid_idle_delay(current.idle_delay_s))current.idle_delay_s=120;
     if(current.brightness!=display_preferences_.brightness||current.timeout_s!=display_preferences_.timeout_s||
-       current.text_size!=display_preferences_.text_size||current.idle_cards!=display_preferences_.idle_cards||current.idle_categories!=display_preferences_.idle_categories){
+       current.text_size!=display_preferences_.text_size||current.idle_cards!=display_preferences_.idle_cards||current.idle_categories!=display_preferences_.idle_categories||current.idle_delay_s!=display_preferences_.idle_delay_s){
         display_preferences_=current;idle_feed_.prune(idle_feed_.trusted_wall(now),now,current.idle_cards?unsigned(current.idle_categories):0);idle_key_.clear();shown_key_.clear();
     }
     if(pending_display_result_){
@@ -589,7 +591,8 @@ void DotDockHome::change_display_preference(DisplayPreference which,int value){
        (which==DisplayPreference::Timeout&&value!=0&&(value<15||value>3600))||
        (which==DisplayPreference::TextSize&&(value<0||value>2))||
        (which==DisplayPreference::IdleCards&&(value<0||value>1))||
-       (which==DisplayPreference::IdleCategories&&(value<0||value>int(dotdock::IdleMask))))return;
+       (which==DisplayPreference::IdleCategories&&(value<0||value>int(dotdock::IdleMask)))||
+       (which==DisplayPreference::IdleDelay&&!dotdock::valid_idle_delay(value)))return;
     if(value==display_pref_value(display_preferences_,which)&&display_save_status_!="Save failed. Try again.")return;
     auto result=std::make_shared<std::atomic<int>>(0);
     if(!write_display_preference_(which,value,[result](bool ok){result->store(ok?1:-1);}))
@@ -713,11 +716,13 @@ void DotDockHome::action(unsigned id) {
     if(id==820&&page_==Page::Settings&&read_display_preferences_){page_=Page::DisplaySettings;display_save_status_.clear();shown_key_.clear();refresh();return;}
     if(id==821&&page_==Page::DisplaySettings){page_=Page::ScreenTimeout;shown_key_.clear();refresh();return;}
     if(id==826&&page_==Page::DisplaySettings){change_display_preference(DisplayPreference::IdleCards,!display_preferences_.idle_cards);return;}
+    if(id==828&&page_==Page::DisplaySettings){page_=Page::IdleDelay;display_save_status_.clear();shown_key_.clear();refresh();return;}
+    if(id>=1030&&id<1030+dotdock::idle_delays_s.size()&&page_==Page::IdleDelay){change_display_preference(DisplayPreference::IdleDelay,dotdock::idle_delays_s[id-1030]);return;}
     if(id==827&&page_==Page::DisplaySettings){page_=Page::IdleCategories;shown_key_.clear();refresh();return;}
     if(id>=1020&&id<=1026&&page_==Page::IdleCategories){change_display_preference(DisplayPreference::IdleCategories,display_preferences_.idle_categories^(1<<(id-1020)));return;}
     if(id==1027&&page_==Page::IdleCategories){page_=Page::DisplaySettings;shown_key_.clear();refresh();return;}
     if(id==822&&page_==Page::DisplaySettings){page_=Page::TextSize;shown_key_.clear();refresh();return;}
-    if(id==823&&(page_==Page::ScreenTimeout||page_==Page::TextSize)){page_=Page::DisplaySettings;shown_key_.clear();refresh();return;}
+    if(id==823&&(page_==Page::ScreenTimeout||page_==Page::TextSize||page_==Page::IdleDelay)){page_=Page::DisplaySettings;shown_key_.clear();refresh();return;}
     if((id==824||id==825)&&page_==Page::DisplaySettings){
         const int value=std::clamp(display_preferences_.brightness+(id==824?-25:25),10,255);
         change_display_preference(DisplayPreference::Brightness,value);return;
@@ -836,7 +841,7 @@ void DotDockHome::refresh() {
         generated_.detach();generated_=dotdock::SceneView{};saved_apps_[opened_app_].spec.clear();shown_key_.clear();
     }
     if(read_display_preferences_&&(pending_display_until_||page_==Page::Home||page_==Page::Settings||page_==Page::DisplaySettings||
-       page_==Page::ScreenTimeout||page_==Page::TextSize||page_==Page::IdleCategories))refresh_display_preferences(ms);
+       page_==Page::ScreenTimeout||page_==Page::TextSize||page_==Page::IdleCategories||page_==Page::IdleDelay))refresh_display_preferences(ms);
     if(page_==Page::SoftwareUpdate||page_==Page::Home)refresh_software_update(ms);
     if(timer_until_&&ms>=timer_until_)timer_until_=0;
     const bool wifi_now=wifi_connected_&&wifi_connected_();
@@ -1498,9 +1503,11 @@ void DotDockHome::refresh_idle_cards(uint64_t now){
     if(idle_suspended_||!display_preferences_.idle_cards||unlink_ui_!=UnlinkUi::None||!root_){close_idle_cards();return;}
     // Preserve the sole opaque cover even when any background update rebuilds Home.
     if(!idle_overlay_&&(page_!=Page::Home||busy||lv_obj_get_screen(root_)!=lv_display_get_screen_active(lv_obj_get_display(root_))))return;
-    const auto delay=idle_card_delay_ms(display_preferences_.timeout_s);
+    const auto delay=idle_card_delay_ms(display_preferences_.idle_delay_s);
+    const auto inactive=lv_display_get_inactive_time(lv_obj_get_display(root_));
+    const auto remaining=idle_remaining_ms(display_preferences_.timeout_s,inactive);
     if(!idle_overlay_){
-        if(lv_display_get_inactive_time(lv_obj_get_display(root_))<delay||(idle_dismissed_&&now-idle_dismissed_<delay))return;
+        if(!idle_can_start(display_preferences_.idle_delay_s,display_preferences_.timeout_s,inactive)||(idle_dismissed_&&now-idle_dismissed_<delay))return;
         const int h=lv_obj_get_height(root_);
         idle_overlay_=box(root_,0,0,width_,h,bg,0);lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_remove_flag(idle_overlay_,LV_OBJ_FLAG_EVENT_BUBBLE);lv_obj_add_event_cb(idle_overlay_,idle_clicked,LV_EVENT_CLICKED,this);
@@ -1540,24 +1547,23 @@ void DotDockHome::refresh_idle_cards(uint64_t now){
     if((mask&IdleAttention)&&q.available())add(Attention,"attention");
     // Longer-text cards require enough reading time. Shortest screen timeout uses local/metric cards only.
     for(size_t i=0;i<idle_feed_.size();++i){const auto* c=idle_feed_.get(i);if(!c)continue;
-        if(c->kind==IdleKind::Trend){unsigned known=0;for(const auto& d:c->days)known+=d.closed>=0;if(known)add(Remote,c->id,c);}
-        else if(c->kind==IdleKind::Metric||display_preferences_.timeout_s==0||display_preferences_.timeout_s>=60)add(Remote,c->id,c);
+        const bool readable=remaining>=idle_card_period_ms||(idle_current_since_&&idle_current_id_==c->id);
+        if(c->kind==IdleKind::Trend){unsigned known=0;for(const auto& d:c->days)known+=d.closed>=0;if(known&&readable)add(Remote,c->id,c);}
+        else if(c->kind==IdleKind::Metric||readable)add(Remote,c->id,c);
     }
     if(comparable&&target)add(Countdown,"countdown");
     if(catchup)add(Catchup,"catchup");
     if((mask&IdleAllowance)&&use)add(Allowance,"allowance");
     if((mask&IdleWork)&&fresh&&work_visible()&&!work_demo_)add(Work,"work");
     if(extras||!n)add(Clock,"clock");
-    const auto cycle=std::min(n,display_preferences_.timeout_s>0&&display_preferences_.timeout_s<30?3U:6U);
-    const auto available=display_preferences_.timeout_s<=0?8000U:std::max<uint32_t>(1000U,(uint32_t(display_preferences_.timeout_s)*1000U-delay)/cycle-250U);
-    const auto period=std::min<uint32_t>(8000U,available);
+    const auto period=idle_card_period_ms;
     unsigned index=0;bool found=false;for(unsigned i=0;i<n;++i)if(choices[i].id==idle_current_id_){index=i;found=true;break;}
     // With more cards than a finite awake period can show, resume after
     // the last displayed slot on the next idle session. Preserve the old
     // clock-first cycle for the small built-in-only display.
     if(!idle_current_since_)index=extras&&found?(index+1)%n:0;
     if(choices[index].id!=idle_current_id_||!idle_current_since_||now<idle_current_since_){idle_current_since_=now;idle_current_id_=choices[index].id;}
-    else if(n>1&&now-idle_current_since_>=period){const auto steps=(now-idle_current_since_)/period;index=unsigned((index+steps)%n);idle_current_since_+=steps*period;idle_current_id_=choices[index].id;}
+    else if(n>1&&remaining>=idle_card_min_ms&&now-idle_current_since_>=period){const auto steps=(now-idle_current_since_)/period;index=unsigned((index+steps)%n);idle_current_since_+=steps*period;idle_current_id_=choices[index].id;}
     const auto& selected=choices[index];if(selected.data){paint_idle_card(*selected.data,index,n,remote_wall);return;}
     IdleCard c;c.id=selected.id;c.kind=IdleKind::Metric;
     switch(selected.code){
@@ -1731,17 +1737,30 @@ void DotDockHome::render_display_preferences(int w){
     };
     const std::string save_status=display_save_status_.empty()?(write_display_preference_?"Changes are saved locally.":"Settings storage unavailable."):display_save_status_;
     if(page_==Page::DisplaySettings){
-        heading("Display controls","Brightness, timeout, text and idle");
-        label(content_,20,83,w-40,"Brightness",20);
-        control(16,112,62,48,"-",824,false,writable&&display_preferences_.brightness>10);
-        control(w-78,112,62,48,"+",825,false,writable&&display_preferences_.brightness<255);
-        label(content_,82,122,w-164,std::to_string((display_preferences_.brightness*100+127)/255)+"%",24,teal,true);
-        control(16,168,w-32,48,"Screen timeout: "+timeout_text(display_preferences_.timeout_s),821);
-        control(16,224,w-32,48,std::string("Reading text size: ")+kTextSizes[display_preferences_.text_size],822);
-        control(16,280,(w-40)/2,48,display_preferences_.idle_cards?"Screensaver: On":"Screensaver: Off",826,false,writable);
-        control(24+(w-40)/2,280,(w-40)/2,48,"Choose cards",827);
-        label(content_,20,334,w-40,save_status,16,busy?muted:teal);
+        heading("Display controls",display_save_status_.empty()?"Brightness, timeout, text and idle":save_status);
+        label(content_,20,73,w-40,"Brightness",16);
+        control(16,96,62,44,"-",824,false,writable&&display_preferences_.brightness>10);
+        control(w-78,96,62,44,"+",825,false,writable&&display_preferences_.brightness<255);
+        label(content_,82,104,w-164,std::to_string((display_preferences_.brightness*100+127)/255)+"%",24,teal,true);
+        control(16,148,w-32,44,"Screen timeout: "+timeout_text(display_preferences_.timeout_s),821);
+        control(16,200,w-32,44,std::string("Reading text size: ")+kTextSizes[display_preferences_.text_size],822);
+        control(16,252,(w-40)/2,44,display_preferences_.idle_cards?"Screensaver: On":"Screensaver: Off",826,false,writable);
+        control(24+(w-40)/2,252,(w-40)/2,44,"Choose cards",827);
+        control(16,304,w-32,44,"Screensaver delay: "+timeout_text(display_preferences_.idle_delay_s),828);
         return;
+    }
+    if(page_==Page::IdleDelay){
+        heading("Screensaver delay","Start after inactivity on Home");
+        const int cw=(w-40)/2;
+        for(unsigned i=0;i<dotdock::idle_delays_s.size();++i){
+            const int value=dotdock::idle_delays_s[i];
+            control(16+int(i%2)*(cw+8),86+int(i/2)*52,cw,44,timeout_text(value),1030+i,value==display_preferences_.idle_delay_s,writable);
+        }
+        const int off=display_preferences_.timeout_s,delay=display_preferences_.idle_delay_s;
+        const bool sleeps_first=off>0&&off<=delay+4;
+        label(content_,20,245,w-40,sleeps_first?"Screen turns off first. Increase screen timeout to see cards.":"Screen timeout stays independent.",16,sleeps_first?orange:muted);
+        label(content_,20,290,w-40,display_save_status_.empty()?"Current: "+timeout_text(delay):save_status,16,muted);
+        control(16,313,w-32,44,"Back to display",823);return;
     }
     if(page_==Page::IdleCategories){
         heading("Screensaver cards","Local display options only");
@@ -1869,7 +1888,7 @@ void DotDockHome::render() {
     const bool routine=page_==Page::Routines||page_==Page::CatchupDetail||page_==Page::Watchtower||page_==Page::NextDot||page_==Page::BriefingLibrary||page_==Page::BriefingRead||page_==Page::DeliveryReceipts||page_==Page::QuickReask;
     const unsigned selected = routine?(routine_return_==Page::Apps?1u:2u):
         page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated || page_==Page::ManageApps ? 1
-        : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate || page_==Page::IdleCategories ||
+        : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate || page_==Page::IdleCategories || page_==Page::IdleDelay ||
           page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp                 ? 3
         : page_ == Page::Work || page_ == Page::Completed || page_ == Page::Daily || page_ == Page::ReportDetail || page_==Page::Allowance ? 0
         : page_ == Page::ItemDetail ? ((detail_return_==Page::Work||detail_return_==Page::Completed)?0:2)
@@ -1961,7 +1980,7 @@ void DotDockHome::render() {
     if (page_ == Page::Daily || page_ == Page::ReportDetail) { render_daily(w,page_ == Page::ReportDetail);return; }
 
     if(page_==Page::SoftwareUpdate){render_software_update(w);return;}
-    if (page_ == Page::DisplaySettings || page_==Page::ScreenTimeout || page_==Page::TextSize||page_==Page::IdleCategories){
+    if (page_ == Page::DisplaySettings || page_==Page::ScreenTimeout || page_==Page::TextSize||page_==Page::IdleCategories||page_==Page::IdleDelay){
         render_display_preferences(w);return;
     }
     if (page_ == Page::Work || page_ == Page::Completed) {render_activity(w,page_==Page::Completed);return;}

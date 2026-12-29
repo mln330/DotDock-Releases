@@ -31,8 +31,8 @@ public:
     void set_wifi_setup(std::function<void()> open, std::function<bool()> connected);
     // UI-owned read of the settings cache; write queues one validated local
     // setting on the existing storage worker. No account/network authority.
-    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=1, idle_categories=dotdock::IdleDefault; };
-    enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards, IdleCategories };
+    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=1, idle_categories=dotdock::IdleDefault, idle_delay_s=120; };
+    enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards, IdleCategories, IdleDelay };
     void set_display_preferences(std::function<DisplayPreferences()> read,
                                  std::function<bool(DisplayPreference,int,std::function<void(bool)>)> write,
                                  std::string build_version);
@@ -118,7 +118,7 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask, IdleCategories };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask, IdleCategories, IdleDelay };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);

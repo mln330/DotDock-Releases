@@ -65,17 +65,24 @@ private:
     int64_t reset_s_=0;
 };
 
-// Idle only before the existing display-off deadline; never extend it.
-constexpr uint32_t idle_card_delay_ms(int timeout_s){
-    return timeout_s<=0?12000U:std::min<uint32_t>(12000U,static_cast<uint32_t>(timeout_s)*250U);
+// Entry delay is independent of standby. Never shorten it to fit screen-off.
+inline constexpr std::array<int,6> idle_delays_s{120,180,300,600,900,1800};
+constexpr bool valid_idle_delay(int s){
+    for(int choice:idle_delays_s)if(s==choice)return true;
+    return false;
 }
-// Keep a legible three-card cycle for the shortest timeout; add the
-// aggregate active-work card when the display remains on for longer.
-constexpr unsigned idle_card_count(int timeout_s){return timeout_s>0&&timeout_s<30?3U:4U;}
-// Budget a full cycle before screen-off, preserving the standby deadline.
-constexpr uint32_t idle_card_period_ms(int timeout_s){
-    return timeout_s<=0?8000U:std::min<uint32_t>(8000U,
-        (static_cast<uint32_t>(timeout_s)*1000U-idle_card_delay_ms(timeout_s))/idle_card_count(timeout_s)-250U);
+constexpr uint32_t idle_card_delay_ms(int delay_s){
+    return uint32_t(valid_idle_delay(delay_s)?delay_s:120)*1000U;
+}
+constexpr uint32_t idle_card_period_ms=8000U;
+constexpr uint32_t idle_card_min_ms=5000U;
+constexpr uint32_t idle_remaining_ms(int timeout_s,uint32_t inactivity_ms){
+    if(timeout_s<=0)return UINT32_MAX;
+    const auto deadline=uint32_t(timeout_s)*1000U;
+    return inactivity_ms>=deadline?0:deadline-inactivity_ms;
+}
+constexpr bool idle_can_start(int delay_s,int timeout_s,uint32_t inactivity_ms){
+    return inactivity_ms>=idle_card_delay_ms(delay_s)&&idle_remaining_ms(timeout_s,inactivity_ms)>=idle_card_min_ms;
 }
 // Bounded listed counts are not an account-wide all-clear. Missing categories cannot
 // contribute to the count.
