@@ -42,7 +42,7 @@ inline esp_err_t durableHttpEvent(esp_http_client_event_t* e){
  return ESP_OK;
 }
 inline bool devicePath(std::string_view p){
- return p=="/durable/device/unlink"||p=="/durable/device/gesture/poll"||p=="/durable/device/mirror/poll"||p=="/durable/device/read"||p=="/durable/device/dashboard/read"||p=="/durable/device/voice/request"||p=="/durable/device/voice/reply"||p=="/durable/device/voice/ack"||
+ return p=="/durable/device/unlink"||p=="/durable/device/gesture/poll"||p=="/durable/device/mirror/poll"||p=="/durable/device/read"||p=="/durable/device/dashboard/read"||p=="/durable/device/voice/request"||p=="/durable/device/voice/request-intent"||p=="/durable/device/voice/audio-cancel"||p=="/durable/device/voice/reply"||p=="/durable/device/voice/ack"||
  p=="/durable/device/pair/response"||p=="/durable/device/pair/confirm"||p=="/durable/device/pair/state";
 }
 // Serial native network worker, one TLS connection for JSON and encrypted audio

@@ -249,7 +249,7 @@ void DotDockHome::clear_saved_apps(){
 }
 void DotDockHome::set_apps_manager(AppsRequest request){apps_request_=std::move(request);}
 void DotDockHome::set_apps_state(unsigned hidden,SavedApps apps,unsigned generation,bool linked,uint64_t clock,std::string note){
-    if(apps_generation_!=generation)clear_saved_apps();
+    if(apps_generation_!=generation){clear_saved_apps();clear_daily_history();}
     apps_generation_=generation;apps_hidden_=hidden&15;apps_busy_=false;
     apps_linked_=linked&&durable_device_link_&&unlink_ui_==UnlinkUi::None;
     if(apps_linked_)saved_apps_=std::move(apps);else clear_saved_apps();
@@ -412,13 +412,19 @@ void DotDockHome::set_durable_voice_state(DurableVoiceUi state){
     if(durable_voice_ui_==state&&!native_talk_.recording())return;
     native_talk_.completed();
     durable_voice_ui_=state;
+    native_voice_progress_=NativeVoiceProgress::Unknown;
     durable_voice_until_=state==DurableVoiceUi::Connecting?os::now_ms()+25000:0;
     shown_key_.clear();if(root_)refresh();
+}
+void DotDockHome::set_native_voice_progress(NativeVoiceProgress stage){
+    if(durable_voice_ui_!=DurableVoiceUi::WaitingNative||unlink_ui_!=UnlinkUi::None||native_voice_progress_==stage)return;
+    native_voice_progress_=stage;
+    shown_key_.clear();if(root_&&page_==Page::Home)refresh();
 }
 void DotDockHome::set_durable_device_link(bool active){
     if(active&&unlink_ui_!=UnlinkUi::None)return;
     if(durable_device_link_==active)return;
-    durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();clear_saved_apps();runway_.clear();}
+    clear_daily_history();durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();clear_saved_apps();runway_.clear();}
     if(ptt_badge_){lv_label_set_text(ptt_badge_,active?"Linked":"Offline");lv_obj_set_style_text_color(ptt_badge_,aurora::rgb(active?teal:muted),0);}shown_key_.clear();if(root_)refresh();
 }
 // Own the visual privacy boundary immediately after local confirmation,
@@ -626,6 +632,22 @@ void DotDockHome::action(unsigned id) {
         pairing_action_(PairAction::UnlinkConfirmed,pairing_generation_);return;
     }
     if(unlink_ui_!=UnlinkUi::None||site_saving_)return;
+    if(id==1000&&(page_==Page::Apps||page_==Page::Updates)){routine_return_=page_;page_=Page::Routines;shown_key_.clear();refresh();return;}
+    if(id==1007&&page_==Page::Routines){page_=routine_return_;shown_key_.clear();refresh();return;}
+    if(id>=1001&&id<=1006&&page_==Page::Routines){
+        const Page pages[]={Page::CatchupDetail,Page::Watchtower,Page::NextDot,Page::BriefingLibrary,Page::DeliveryReceipts,Page::QuickReask};
+        page_=pages[id-1001];shown_key_.clear();refresh();return;
+    }
+    if(id==1008&&(page_==Page::CatchupDetail||page_==Page::Watchtower||page_==Page::NextDot||page_==Page::BriefingLibrary||page_==Page::DeliveryReceipts||page_==Page::QuickReask)){page_=Page::Routines;shown_key_.clear();refresh();return;}
+    if(id==1009&&page_==Page::CatchupDetail&&routine_status_visible()){daily_history_.mark_seen();shown_key_.clear();refresh();return;}
+    if(id==1010&&page_==Page::BriefingLibrary){daily_history_.clear_briefs();archive_selected_=archive_observed_=0;shown_key_.clear();refresh();return;}
+    if(id>=1011&&id<=1012&&page_==Page::BriefingLibrary&&routine_status_visible()){
+        if(const auto* b=daily_history_.brief(id-1011)){archive_selected_=dotdock::daily_hash({b->title,b->summary});archive_observed_=b->observed_ms;daily_history_.mark_read(id-1011);
+            page_=Page::BriefingRead;shown_key_.clear();refresh();return;}
+    }
+    if(id==1013&&page_==Page::BriefingRead){page_=Page::BriefingLibrary;archive_selected_=archive_observed_=0;shown_key_.clear();refresh();return;}
+    if(id==1014&&page_==Page::QuickReask){page_=Page::Home;shown_key_.clear();refresh();return;}
+    if(id==1015&&page_==Page::NextDot){page_=Page::Reminders;shown_key_.clear();refresh();return;}
     if(id==880&&page_==Page::Apps){page_=Page::ManageApps;apps_note_.clear();shown_key_.clear();refresh();return;}
     if(id==881&&page_==Page::ManageApps){page_=Page::Apps;apps_note_.clear();shown_key_.clear();refresh();return;}
     if(id>=882&&id<=885&&page_==Page::ManageApps){app_change(AppsAction::Hide,apps_hidden_^(1u<<(id-882)),{});shown_key_.clear();refresh();return;}
@@ -801,7 +823,8 @@ void DotDockHome::refresh() {
     }
     if(native_talk_.expired(ms))finish_native_audio_recording();
     if(durable_voice_until_&&ms>=durable_voice_until_){durable_voice_until_=0;durable_voice_ui_=DurableVoiceUi::Unavailable;shown_key_.clear();}
-    if(status_linked_&&status_until_&&ms>=status_until_){status_until_=0;detail_title_.clear();detail_id_=0;work_items_.clear();completed_items_.clear();completed_available_=false;daily_reports_.clear();reminders_.clear();actions_.clear();work_available_=reports_available_=reminders_available_=actions_available_=false;usage_.clear();shown_key_.clear();}
+    if(daily_history_.prune(ms))shown_key_.clear();
+    if(status_linked_&&status_until_&&ms>=status_until_){clear_daily_history(true);status_until_=0;detail_title_.clear();detail_id_=0;work_items_.clear();completed_items_.clear();completed_available_=false;daily_reports_.clear();reminders_.clear();actions_.clear();work_available_=reports_available_=reminders_available_=actions_available_=false;usage_.clear();shown_key_.clear();}
     const auto now = fixture_now();
 #ifdef DOTDOCK_SYNTHETIC_DEMO
     if (listening_until_ && ms >= listening_until_) {
@@ -853,6 +876,7 @@ void DotDockHome::refresh() {
                             std::to_string(profile_) + ":" + std::to_string(grams_) + ":" + note_ +
                             ":" + std::string("timer") + ":"+std::to_string(int(ptt_))+":"+ptt_transcript_+":"+std::to_string(ptt_error_) +
                             ":native:"+std::to_string(native_talk_.recording())+":"+std::to_string(int(durable_voice_ui_)) +
+                            (page_==Page::NextDot?":"+std::to_string(app_now()/60000):"")+
                             ((page_ == Page::Home && session_.state() == dotdock::State::Idle && !listening_until_)||page_==Page::Allowance ? ":"+usage_.render_key(ms) : "")+
                             (page_==Page::Allowance?":"+std::to_string(usage_.observed_age_seconds(ms)/60)+":"+std::to_string(usage_.remaining_reset_seconds(ms)/60):"");
     if (key != shown_key_) {
@@ -982,7 +1006,7 @@ void DotDockHome::render_work_summary(int w) {
     const bool recording=linkedVoice&&native_talk_.recording();
     const bool voiceBusy=linkedVoice&&(durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingPhone||durable_voice_ui_==DurableVoiceUi::WaitingNative);
     const bool voiceRetry=linkedVoice&&(durable_voice_ui_==DurableVoiceUi::Unavailable||durable_voice_ui_==DurableVoiceUi::TimedOut);
-    const std::string voiceText=recording?"Stop recording":durable_voice_ui_==DurableVoiceUi::Connecting?"Sending…":durable_voice_ui_==DurableVoiceUi::WaitingPhone?"Use phone audio":durable_voice_ui_==DurableVoiceUi::WaitingNative?"Thinking…":durable_voice_ui_==DurableVoiceUi::Unavailable?"Voice unavailable":durable_voice_ui_==DurableVoiceUi::TimedOut?"Voice timed out":native_audio_gesture_?"Push to talk":"Talk to "+name_;
+    const std::string voiceText=recording?"Stop recording":durable_voice_ui_==DurableVoiceUi::Connecting?"Sending…":durable_voice_ui_==DurableVoiceUi::WaitingPhone?"Use phone audio":durable_voice_ui_==DurableVoiceUi::WaitingNative?(native_voice_progress_==NativeVoiceProgress::Processing?"Thinking…":native_voice_progress_==NativeVoiceProgress::Failed?"Relay failed":"Waiting for Dot…"):durable_voice_ui_==DurableVoiceUi::Unavailable?"Voice unavailable":durable_voice_ui_==DurableVoiceUi::TimedOut?"Voice timed out":native_audio_gesture_?"Push to talk":"Talk to "+name_;
     const bool canPair=pairing_action_&&wifi_ready_&&!canTalk&&!status_linked_&&!linkedVoice;
 #ifdef DOTDOCK_APPLIANCE_DURABLE
     const bool needsSecureSetup=wifi_ready_&&!pairing_action_&&!canTalk&&!status_linked_&&!linkedVoice;
@@ -1149,11 +1173,140 @@ void DotDockHome::set_attention_demo(unsigned mode){
 void DotDockHome::render_catchup(int w){
  const bool att=attention_visible(),work=work_visible(),connected=attention_any_visible()||work;
  label(content_,16,9,w-32,"Catch up",24);label(content_,16,44,w-32,connected?(attention_demo_||work_demo_?"Example inbox / demo":"Your items and updates"):"Inbox not synced",16,muted);
- auto row=[&](int y,const char* title,const std::string& sub,unsigned id,bool alert){auto* card=button(content_,16,y,w-32,62,"",id,this,clicked,alert?0x3A3028:surface);box(card,12,13,8,8,alert?orange:teal,4);data_label(card,28,5,w-108,title,compact_title_font_px(),alert?orange:text);data_label(card,28,34,w-108,sub,compact_body_font_px(),muted);label(card,w-75,16,34,">",24,muted,true);};
- row(75,"Needs you",connected?(std::to_string(needs_count())+(att&&work?"":"+")+(needs_count()==1&&att&&work?" item needs attention":" items need attention")):"Not synced",602,needs_count()>0);
- row(143,"Reminders",reminders_visible()?std::to_string(reminders_.size())+" scheduled"+(imminent_count()?" / due now":""):"Not synced",640,imminent_count()>0);
- row(211,"Action items",actions_visible()?std::to_string(actions_.size())+" open / "+std::to_string(action_due_count())+" due":"Not synced",641,action_due_count()>0);
- row(279,"Updates",session_.state()==dotdock::State::Ready?"1 unread update":"No new replies",642,false);
+ auto* list=box(content_,16,75,w-32,276,bg,0);lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(list,LV_DIR_VER);
+ auto row=[&](int y,const char* title,const std::string& sub,unsigned id,bool alert){auto* card=button(list,0,y,w-32,62,"",id,this,clicked,alert?0x3A3028:surface);box(card,12,13,8,8,alert?orange:teal,4);data_label(card,28,5,w-108,title,compact_title_font_px(),alert?orange:text);data_label(card,28,34,w-108,sub,compact_body_font_px(),muted);label(card,w-75,16,34,">",24,muted,true);};
+ row(0,"Dot routines","Catch-up, briefings and next check",1000,false);
+ row(68,"Needs you",connected?(std::to_string(needs_count())+(att&&work?"":"+")+(needs_count()==1&&att&&work?" item needs attention":" items need attention")):"Not synced",602,needs_count()>0);
+ row(136,"Reminders",reminders_visible()?std::to_string(reminders_.size())+" scheduled"+(imminent_count()?" / due now":""):"Not synced",640,imminent_count()>0);
+ row(204,"Action items",actions_visible()?std::to_string(actions_.size())+" open / "+std::to_string(action_due_count())+" due":"Not synced",641,action_due_count()>0);
+ row(272,"Updates",session_.state()==dotdock::State::Ready?"1 unread update":"No new replies",642,false);
+}
+void DotDockHome::clear_daily_history(bool expired){
+ if(expired)daily_history_.expire();else daily_history_.clear();
+ archive_selected_=archive_observed_=0;routine_has_snapshot_=false;
+ if(page_==Page::BriefingRead)page_=Page::BriefingLibrary;
+}
+bool DotDockHome::routine_status_visible() const {
+ return routine_has_snapshot_&&durable_device_link_&&status_linked_&&status_until_>os::now_ms()&&unlink_ui_==UnlinkUi::None;
+}
+void DotDockHome::render_routines(int w){
+ const bool live=routine_status_visible();
+ const auto heading=[&](const char* title,const char* sub){label(content_,16,9,w-32,title,24);label(content_,16,44,w-32,sub,14,muted);};
+ const auto back=[&](unsigned id=1008){button(content_,16,306,w-32,46,"Back",id,this,clicked);};
+ const auto blurb=[&](int y,const std::string& t,const std::string& d){auto* b=box(content_,16,y,w-32,130,surface);label(b,12,8,w-56,t,20);label(b,12,39,w-56,d,16,muted);};
+ if(page_==Page::Routines){
+   heading("Dot routines","Useful things your Dot has shared");
+   auto* list=box(content_,16,76,w-32,224,bg,0);lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(list,LV_DIR_VER);
+   const char* names[]={"Catch-up","Watchtower","Next from Dot","Briefing Library","Delivery Receipts","Quick Re-ask"};
+   const char* subs[]={"Observed changes only","Shared project observations","Actual timed reminders","Last received briefings","Receipt feed not synced","Text requests not enabled"};
+   for(unsigned i=0;i<6;++i){auto* row=button(list,0,int(i)*65,w-38,57,"",1001+i,this,clicked);
+    data_label(row,10,4,w-65,names[i],compact_title_font_px(),text);data_label(row,10,31,w-65,subs[i],compact_body_font_px(),muted);}
+   back(1007);return;
+ }
+ if(page_==Page::CatchupDetail){
+   heading("Catch-up","Changes since your local baseline");
+   if(!live||!daily_history_.available())blurb(78,"Not synced","No protected snapshots observed yet.");
+   else {
+     const char* labels[]={"Active work","Completed list","Reminders","Action items","Briefing"};
+     label(content_,18,72,w-36,std::to_string(daily_history_.changes())+" listed sections changed",18,teal);
+     auto* list=box(content_,16,100,w-32,157,bg,0);lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(list,LV_DIR_VER);
+     int y=0;
+     for(size_t i=0;i<5;++i){
+       auto* row=box(list,0,y,w-38,29,surface,7);
+       label(row,7,3,w-148,labels[i],14,text);
+       label(row,w-148,3,103,daily_history_.changed(i)?"Changed":daily_history_.comparable(i)?"Same listed":"Not synced",14,daily_history_.changed(i)?orange:muted,true);
+       y+=33;
+       const auto present=[&](std::string_view title,uint64_t hash){
+         if(!daily_history_.newly_listed(i,hash))return;
+         data_label(list,8,y,w-55,std::string(title),14,teal);y+=23;
+       };
+       if(i==0)for(const auto& e:work_items_)present(e.title,dotdock::daily_hash({e.title,e.detail,e.blocked?"1":"0"}));
+       if(i==1)for(const auto& e:completed_items_)present(e.title,dotdock::daily_hash({e.title,e.detail}));
+       if(i==2)for(const auto& e:reminders_)present(e.title,dotdock::daily_hash({e.title,e.when,std::to_string(e.urgency)}));
+       if(i==3)for(const auto& e:actions_)present(e.title,dotdock::daily_hash({e.title,e.detail,e.due?"1":"0"}));
+       if(i==4)for(const auto& e:daily_reports_)present(e.title,dotdock::daily_hash({e.title,e.summary,e.detail}));
+       // A removal can mean a truncated rolling feed changed. Never claim
+       // that it completed, was deleted, or is absent from the account.
+       if(daily_history_.removed_or_replaced(i)){data_label(list,8,y,w-55,"Listed entries also changed",14,muted);y+=23;}
+     }
+     auto* b=button(content_,16,263,w-32,38,"Mark seen on dock",1009,this,clicked,teal);
+     if(!daily_history_.changes())lv_obj_add_state(b,LV_STATE_DISABLED);
+   }
+   back();return;
+ }
+ if(page_==Page::Watchtower){
+   heading("Watchtower","Structured monitor checks not synced");
+   if(!live||!work_visible()||work_demo_)blurb(78,"Not synced","No shared project observations.");
+   else if(work_items_.empty())blurb(78,"No listed observations","This is not a monitor all-clear.");
+   else{
+     auto* list=box(content_,16,77,w-32,221,bg,0);lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(list,LV_DIR_VER);
+     label(list,2,0,w-42,"Shared project observations",14,muted);
+     int y=24;for(const auto& e:work_items_){
+        auto* row=box(list,0,y,w-38,115,surface,12);
+        data_label(row,10,8,w-58,e.title,18,text);
+        auto* detail=label(row,10,35,w-58,e.detail,14,muted);
+        lv_obj_set_height(detail,73);lv_label_set_long_mode(detail,LV_LABEL_LONG_DOT);
+        y+=123;
+     }
+   }
+   back();return;
+ }
+ if(page_==Page::NextDot){
+   heading("Next from Dot","Only listed, explicit timed reminders");
+   const Reminder* upcoming=nullptr;int64_t best=0;bool valid=true;
+   const auto clock=app_now()/1000ULL;
+   if(live&&reminders_visible()&&!attention_demo_){
+      for(const auto& x:reminders_){int64_t t=0;if(!dotdock::scheduled_utc(x.when,t)){valid=false;continue;}
+        if(clock&&t<int64_t(clock))continue;
+        if(!upcoming||t<best){upcoming=&x;best=t;}
+      }
+   }
+   if(!live||!reminders_visible()||attention_demo_)blurb(81,"Not synced","No timed reminder feed available.");
+   else if(!valid)blurb(81,"Schedule needs review","A listed time could not be compared safely.");
+   else if(!upcoming)blurb(81,"No listed future times","This does not include other scheduled jobs.");
+   else{
+     auto* card=box(content_,16,81,w-32,153,surface,16);
+     label(card,12,9,w-56,clock?"Next listed reminder":"Earliest listed time",16,teal);
+     data_label(card,12,40,w-56,upcoming->title,compact_title_font_px(),text,2);
+     label(card,12,96,w-56,upcoming->when,16,muted);
+     if(clock){const auto minutes=(uint64_t(best)-clock+59)/60;const auto span=minutes>=1440?std::to_string(minutes/1440)+"d "+std::to_string(minutes%1440/60)+"h":minutes>=60?std::to_string(minutes/60)+"h "+std::to_string(minutes%60)+"m":std::to_string(minutes)+" min";
+        label(card,12,121,w-56,"In "+span,16,teal);}
+     else label(card,12,121,w-56,"Device clock unavailable",14,muted);
+   }
+   button(content_,16,249,w-32,46,"All listed reminders",1015,this,clicked);
+   back();return;
+ }
+ if(page_==Page::BriefingLibrary){
+   heading("Briefing Library","Last two received here / this session");
+   if(!live||!reports_visible()||reports_demo_||!daily_history_.size())blurb(78,"No archived briefing","Only scheduled reports received while linked appear here.");
+   else for(size_t i=0;i<daily_history_.size();++i){const auto* b=daily_history_.brief(i);
+      auto* card=button(content_,16,80+int(i)*78,w-32,70,"",1011+unsigned(i),this,clicked);
+      data_label(card,10,5,w-52,b->title,compact_title_font_px(),b->read?text:teal);
+      data_label(card,10,38,w-52,b->summary,compact_body_font_px(),muted);}
+   button(content_,16,250,w-32,46,"Clear local history",1010,this,clicked);back();return;
+ }
+ if(page_==Page::BriefingRead){
+   const dotdock::ArchivedBrief* b=nullptr;
+   if(live&&reports_visible()&&!reports_demo_)for(size_t i=0;i<daily_history_.size();++i){const auto* x=daily_history_.brief(i);if(x&&dotdock::daily_hash({x->title,x->summary})==archive_selected_&&x->observed_ms==archive_observed_){b=x;break;}}
+   heading("Read briefing","Actual report / swipe to read");
+   if(!b)blurb(78,"Report unavailable","Local history expired or is not synced.");
+   else{
+     auto* body=box(content_,16,76,w-32,221,surface,14);lv_obj_add_flag(body,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(body,LV_DIR_VER);
+     auto* summary=label(body,10,10,w-58,b->summary,reading_font_px(),teal);
+     lv_label_set_long_mode(summary,LV_LABEL_LONG_WRAP);lv_obj_set_height(summary,LV_SIZE_CONTENT);lv_obj_update_layout(summary);
+     auto* detail=label(body,10,22+lv_obj_get_height(summary),w-58,b->detail,reading_font_px(),text);
+     lv_label_set_long_mode(detail,LV_LABEL_LONG_WRAP);lv_obj_set_height(detail,LV_SIZE_CONTENT);
+   }
+   back(1013);return;
+ }
+ if(page_==Page::DeliveryReceipts){
+   heading("Delivery Receipts","Outbound action evidence only");
+   blurb(78,"Receipts not synced","No receipt feed is enabled. No delivery or read status is inferred.");
+   back();return;
+ }
+ heading("Quick Re-ask","Fresh requests, not saved answers");
+ blurb(78,"Text requests not enabled","Use the existing talk button. Saved views are snapshots, not fresh replies.");
+ button(content_,16,244,w-32,46,"Go to talk",1014,this,clicked,teal);back();
 }
 void DotDockHome::render_attention(int w,bool reminders){
  const bool att=reminders?reminders_visible():actions_visible();label(content_,16,9,w-32,reminders?"Reminders":"Action items",24);label(content_,16,44,w-32,att?(attention_demo_?"Example items / demo":"Synced items"):"Feed not connected",16,muted);
@@ -1401,7 +1554,7 @@ void DotDockHome::set_brief_hour(unsigned hour){
 }
 void DotDockHome::set_clock_text(std::string time,std::string date){if(time.empty()||time.size()>9||date.empty()||date.size()>18)return;for(unsigned char c:time)if(c<32||c>126)return;for(unsigned char c:date)if(c<32||c>126)return;host_clock_=true;if(clock_)lv_label_set_text(clock_,time.c_str());if(date_)lv_label_set_text(date_,date.c_str());}
 void DotDockHome::set_status_link(bool active){if(active&&unlink_ui_!=UnlinkUi::None)return;if(status_linked_==active)return;status_linked_=active;clear_status_snapshot();if(ptt_badge_)lv_label_set_text(ptt_badge_,ptt_live_?"Test":active?"Live":"Offline");shown_key_.clear();if(root_)refresh();}
-void DotDockHome::clear_status_snapshot(){status_until_=0;detail_title_.clear();detail_id_=0;work_items_.clear();completed_items_.clear();completed_available_=false;daily_reports_.clear();reminders_.clear();actions_.clear();work_available_=reports_available_=reminders_available_=actions_available_=false;work_demo_=reports_demo_=attention_demo_=completed_demo_=false;usage_.clear();runway_.clear();shown_key_.clear();if(root_)refresh();}
+void DotDockHome::clear_status_snapshot(){clear_daily_history();status_until_=0;detail_title_.clear();detail_id_=0;work_items_.clear();completed_items_.clear();completed_available_=false;daily_reports_.clear();reminders_.clear();actions_.clear();work_available_=reports_available_=reminders_available_=actions_available_=false;work_demo_=reports_demo_=attention_demo_=completed_demo_=false;usage_.clear();runway_.clear();shown_key_.clear();if(root_)refresh();}
 bool DotDockHome::apply_status_snapshot(std::string_view data,unsigned ttl_ms,unsigned age_seconds){
  if(unlink_ui_!=UnlinkUi::None||!status_linked_||data.empty()||data.size()>7800||ttl_ms==0||ttl_ms>9000000||age_seconds>9000)return false;
  auto p=from_json(data,7);if(!p||p.value().type()!=Value::Type::Map)return false;const auto& doc=p.value();auto field=[&](const char*k){return doc.find(k);};auto ver=field("version");if(!ver||ver->type()!=Value::Type::Int||ver->as_int()!=1||(doc.as_map().size()!=6&&!(doc.as_map().size()==7&&field("completed"))))return false;
@@ -1423,6 +1576,24 @@ bool DotDockHome::apply_status_snapshot(std::string_view data,unsigned ttl_ms,un
  if(!u->is_null()&&durable_device_link_){
     runway_.observe(live_usage.label(),live_usage.percent(),static_cast<uint32_t>(u->find("reset_seconds")->as_int()),os::now_ms(),age_seconds);
  }
+ // A newly arrived validated snapshot must not bridge a gap in the previous feed TTL.
+ if(status_until_&&os::now_ms()>=status_until_)clear_daily_history(true);
+ // Authenticated validated snapshot only. Null categories invalidate comparisons.
+ const auto digest=[](bool supplied,const auto& entries,auto row){
+    std::vector<uint64_t> hashes;hashes.reserve(entries.size());
+    for(const auto& e:entries)hashes.push_back(row(e));
+    return dotdock::daily_list(supplied,std::move(hashes));
+ };
+ daily_history_.observe({
+    digest(!w->is_null(),work,[](const auto& e){return dotdock::daily_hash({e.title,e.detail,e.blocked?"1":"0"});}),
+    digest(finished&&!finished->is_null(),completed,[](const auto& e){return dotdock::daily_hash({e.title,e.detail});}),
+    digest(!r->is_null(),rem,[](const auto& e){return dotdock::daily_hash({e.title,e.when,std::to_string(e.urgency)});}),
+    digest(!a->is_null(),act,[](const auto& e){return dotdock::daily_hash({e.title,e.detail,e.due?"1":"0"});}),
+    digest(!d->is_null(),reports,[](const auto& e){return dotdock::daily_hash({e.title,e.summary,e.detail});})
+ });
+ routine_has_snapshot_=true;
+ if(d->is_null()){daily_history_.clear_briefs();archive_selected_=archive_observed_=0;}
+ else for(const auto& e:reports)daily_history_.observe_brief(e.title,e.summary,e.detail,os::now_ms());
  work_items_=std::move(work);completed_items_=std::move(completed);completed_available_=finished&&!finished->is_null();completed_demo_=false;reminders_=std::move(rem);actions_=std::move(act);daily_reports_=std::move(reports);usage_=std::move(live_usage);work_available_=!w->is_null();reminders_available_=!r->is_null();actions_available_=!a->is_null();reports_available_=!d->is_null();work_demo_=attention_demo_=reports_demo_=false;status_until_=os::now_ms()+ttl_ms;report_index_=std::min(report_index_,daily_reports_.empty()?0u:static_cast<unsigned>(daily_reports_.size()-1));shown_key_.clear();if(root_)refresh();return true;
 }
 
@@ -1520,6 +1691,7 @@ void DotDockHome::render_apps(int w,bool manage){
         if(apps_busy_)lv_obj_add_state(row,LV_STATE_DISABLED);
         y+=70;
     }
+    if(!manage){button(list,0,y,lw,46,"Dot routines",1000,this,clicked);y+=54;any=true;}
     const char* names[]={"Print cost","Focus timer",
 #ifdef DOTDOCK_SYNTHETIC_DEMO
         "Material planner / Generated",
@@ -1561,7 +1733,8 @@ void DotDockHome::render() {
     const auto now = fixture_now();
     const auto s = session_.state();
     const bool visible = session_.visible(now) != nullptr;
-    const unsigned selected =
+    const bool routine=page_==Page::Routines||page_==Page::CatchupDetail||page_==Page::Watchtower||page_==Page::NextDot||page_==Page::BriefingLibrary||page_==Page::BriefingRead||page_==Page::DeliveryReceipts||page_==Page::QuickReask;
+    const unsigned selected = routine?(routine_return_==Page::Apps?1u:2u):
         page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated || page_==Page::ManageApps ? 1
         : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate ||
           page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp                 ? 3
@@ -1588,6 +1761,7 @@ void DotDockHome::render() {
         if (!enabled) lv_obj_add_state(b, LV_STATE_DISABLED);
         return b;
     };
+    if(routine){render_routines(w);return;}
     if (page_ == Page::Home && ptt_!=Ptt::Off && ptt_!=Ptt::Idle){render_ptt(content_,w);return;}
     if (page_ == Page::Home && (s == dotdock::State::Idle || s == dotdock::State::Unpaired) && !listening_until_) {
         render_work_summary(w); return;

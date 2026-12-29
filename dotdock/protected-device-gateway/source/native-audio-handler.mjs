@@ -17,9 +17,10 @@ export function createNativeAudioHandler({origin,channel,enabled=false}){
    const r=await channel.reserve(a);const b=await bounded(req,r.length+16,'application/octet-stream',r.expires);
    try{return json(await channel.upload(r,b),202)}finally{b.fill(0)}
   }
-  must(u.pathname==='/durable/device/voice/audio-offer'||u.pathname==='/durable/device/voice/audio-playback');
+  must(u.pathname==='/durable/device/voice/audio-offer'||u.pathname==='/durable/device/voice/audio-playback'||u.pathname==='/durable/device/voice/audio-cancel');
   const b=await bounded(req,512,'application/json',Date.now()+6000);let a;try{a=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(b))}finally{b.fill(0)}
   if(u.pathname.endsWith('/audio-offer'))return json(await channel.offer(a));
+  if(u.pathname.endsWith('/audio-cancel'))return json(await channel.cancel(a));
   const wire=await channel.playback(a);return new Response(wire,{headers:{...J,'Content-Type':'application/octet-stream'}});
  }catch{return json({error:'denied'},403)}}
 }

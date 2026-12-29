@@ -201,3 +201,7 @@ if(DOTDOCK_APPLIANCE_DURABLE)
     endif()
 
 endif()
+
+if(DOTDOCK_VOICE_PREWAKE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DOTDOCK_VOICE_PREWAKE=1)
+endif()

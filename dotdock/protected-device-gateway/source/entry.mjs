@@ -154,9 +154,19 @@ export default {async fetch(req,env){
   if(p==='/durable/device/pair/confirm'){must(exact(a,['pair_id','proof']));return json(await store.deviceAccept(a.pair_id,a.proof,now))}
   if(p==='/durable/device/pair/state')return json(await activation(env.DB,store,a,now));
   must(worker&&events);
+  if(p==='/durable/device/voice/request-intent'){
+   const early=!!oldWorker&&env.DD_PREWAKE_ENABLED==='1';const row=await store.row(a.box);must(attested(env,row)&&await events.isArmed(a.box));
+   const x=await voice.request(a,now,false,early,true);
+   try{if(early)await events.dispatch(x.request_id)}catch{await voice.cancel(row.owner,x.request_id);return deny()}
+   return json(x,202);
+  }
   if(p==='/durable/device/voice/request'){const row=await store.row(a.box);must(attested(env,row)&&await events.isArmed(a.box));return json(await voice.request(a,now),202)}
-  if(p==='/durable/device/voice/reply'){const row=await store.row(a.box);must(attested(env,row));return new Response(await reply.deviceRead(a,now),{headers:{...security,'Content-Type':'application/json'}})}
+  if(p==='/durable/device/voice/reply'){const row=await store.row(a.box);must(attested(env,row));const poll=await reply.devicePoll(a,now);return new Response(poll.body,{status:poll.status,headers:{...security,'Content-Type':'application/json'}})}
   if(p==='/durable/device/voice/ack'){const row=await store.row(a.box);must(attested(env,row));return json(await reply.deviceAck(a,now))}
+  if(p==='/durable/worker/wait'){
+   must(oldWorker&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));const r=await voice.row(a.request_id,now);must(attested(env,r));
+   return json(await voice.workerWait(a,events,req.signal,now));
+  }
   if(p==='/durable/worker/context'||p==='/durable/worker/claim'){
    must(oldWorker&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));const r=await voice.row(a.request_id,now);must(attested(env,r));
    if(p.endsWith('/context')){const c=await voice.workerContext(a,now);must(await events.permitsContext(c.box,c.request_id));return json(c)}

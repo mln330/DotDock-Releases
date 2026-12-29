@@ -34,9 +34,10 @@ inline bool parseRequest(std::string_view s,std::string& id,uint64_t& expires){
  id=x;expires=n;return true;
 }
 struct MirrorCommand {uint64_t expires=0;int x=-1,y=-1;bool touch()const{return x>=0&&y>=0;} };
+enum class VoicePollStage { Unknown, Queued, Processing, Failed };
 class DurableDeviceClient {
  DurableLink& link_;Crypto crypto_;Transport transport_;Decoder decode_;
- std::string origin_;Key site_{};bool configured_=false,lastStatusDenied_=false;uint64_t clockFloor_=0;std::string request_;uint64_t requestExpires_=0,awaitingAck_=0,lastIssued_=0,lastExpires_=0;
+ std::string origin_;Key site_{};bool configured_=false,lastStatusDenied_=false;uint64_t clockFloor_=0;std::string request_;uint64_t requestExpires_=0,awaitingAck_=0,lastIssued_=0,lastExpires_=0;VoicePollStage voiceStage_=VoicePollStage::Unknown;
  const Link* check(uint64_t now){
   if(!configured_||now<1600000000000ULL||now>9007199254600000ULL||now<clockFloor_)return nullptr;
   const auto* l=link_.linked();if(!l||l->site!=site_)return nullptr;clockFloor_=now;return l;
@@ -69,7 +70,7 @@ class DurableDeviceClient {
  // This proof is intentionally idempotent and restricted to revoking the
  // immutable old box. It cannot authorize a read/voice/new owner. The
  // server retains only a hash of it and the distinct signed receipt.
- void resetSession(){request_.clear();requestExpires_=0;awaitingAck_=0;lastIssued_=lastExpires_=0;lastStatusDenied_=false;clockFloor_=0;}
+ void resetSession(){request_.clear();requestExpires_=0;awaitingAck_=0;lastIssued_=lastExpires_=0;lastStatusDenied_=false;clockFloor_=0;voiceStage_=VoicePollStage::Unknown;}
  bool unlink(){
   const auto* l=link_.unlinkRecord();
   if(!configured_||!l||l->site!=site_)return false;
@@ -142,13 +143,13 @@ class DurableDeviceClient {
  }
  // Invoke only after an intentional physical talk gesture. Not at boot and
  // not on idle polling. The phone subsequently grants and captures raw audio.
- bool requestVoice(uint64_t now){
+ bool requestVoice(uint64_t now,bool prewake=false){
   const auto* l=check(now);if(!l)return false;if(!request_.empty()&&now<requestExpires_)return false;
-  request_.clear();requestExpires_=0;awaitingAck_=0;Nonce n{};if(!getNonce(n))return false;
+  request_.clear();requestExpires_=0;awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;Nonce n{};if(!getNonce(n))return false;
   const auto box=tohex(l->box),owner=tohex(l->owner),ns=tohex(n),ts=std::to_string(now);
-  std::string proof;if(!signedProof(*l,"dotdock/durable/voice/request/v1\n"+origin_+"\n"+owner+"\n"+box+"\n"+ts+"\n"+ns,proof))return false;
+  std::string proof;if(!signedProof(*l,(prewake?"dotdock/durable/voice/intent/v1\n":"dotdock/durable/voice/request/v1\n")+origin_+"\n"+owner+"\n"+box+"\n"+ts+"\n"+ns,proof))return false;
   const auto body="{\"box\":\""+box+"\",\"ts\":"+ts+",\"nonce\":\""+ns+"\",\"proof\":\""+proof+"\"}";
-  auto r=transport_(origin_,"/durable/device/voice/request",body,160);if(r.receivedAt&&(r.receivedAt<now||r.receivedAt-now>15000))return false;
+  auto r=transport_(origin_,prewake?"/durable/device/voice/request-intent":"/durable/device/voice/request",body,160);if(r.receivedAt&&(r.receivedAt<now||r.receivedAt-now>15000))return false;
   if(r.receivedAt)now=r.receivedAt;
   if(r.status!=202)return false;
   std::string req;uint64_t expiry=0;if(!parseRequest(r.body,req,expiry)||expiry<=now||expiry-now>150000)return false;
@@ -162,6 +163,21 @@ class DurableDeviceClient {
   if(!signedProof(*l,message,proof))return false;
   const auto body="{\"box\":\""+box+"\",\"request_id\":\""+request_+"\",\"ts\":"+ts+",\"nonce\":\""+ns+"\",\"proof\":\""+proof+"\"}";
   auto r=transport_(origin_,"/durable/device/voice/reply",body,14000);
+  // Stage receipts are optional and never render a view or change sequence.
+  // Exact canonical body, same request, expiry and fresh nonce authenticated.
+  if(r.status==202){
+   const auto arrived=r.receivedAt?r.receivedAt:now;
+   if(arrived<now||arrived-now>15000||arrived>=requestExpires_)return false;
+   constexpr std::string_view prefix="{\"stage\":\"",mid="\",\"proof\":\"",tail="\"}";
+   std::string_view b=r.body;if(b.size()>112||!b.starts_with(prefix)||!b.ends_with(tail))return false;
+   b.remove_prefix(prefix.size());b.remove_suffix(tail.size());auto split=b.find(mid);if(split==b.npos)return false;
+   const auto stage=b.substr(0,split);b.remove_prefix(split+mid.size());if(b.size()!=64)return false;
+   auto next=stage=="queued"?VoicePollStage::Queued:stage=="processing"?VoicePollStage::Processing:stage=="failed"?VoicePollStage::Failed:VoicePollStage::Unknown;
+   if(next==VoicePollStage::Unknown)return false;
+   std::string expected;if(!signedProof(*l,"dotdock/durable/reply/stage/v1\n"+origin_+"\n"+owner+"\n"+box+"\n"+request_+"\n"+std::to_string(requestExpires_)+"\n"+ts+"\n"+ns+"\n"+std::string(stage),expected))return false;
+   unsigned diff=0;for(size_t i=0;i<64;i++)diff|=unsigned(b[i]^expected[i]);if(diff)return false;
+   voiceStage_=next;return false;
+  }
   // Decoder is required to bind native view_id to the passed exact request.
   const bool ok=openAndCommit(*l,r,now,view,true);if(ok){const auto* saved=link_.linked();if(!saved)return false;awaitingAck_=saved->last;}return ok;
  }
@@ -175,11 +191,13 @@ class DurableDeviceClient {
   const auto r=transport_(origin_,"/durable/device/voice/ack",body,96);
   if(r.receivedAt&&(r.receivedAt<now||r.receivedAt>=requestExpires_||r.receivedAt-now>15000))return false;
   if(r.status!=200||r.body!="{\"acked\":true,\"seq\":"+seq+"}")return false;
-  request_.clear();requestExpires_=0;awaitingAck_=0;return true;
+  request_.clear();requestExpires_=0;awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;return true;
  }
  uint64_t viewIssued()const{return lastIssued_;}
  uint64_t viewExpires()const{return lastExpires_;}
+ VoicePollStage voicePollStage()const{return voiceStage_;}
  bool waitingForRenderAck()const{return awaitingAck_!=0;}
+ void clearVoiceRequest(){request_.clear();requestExpires_=0;awaitingAck_=0;voiceStage_=VoicePollStage::Unknown;}
  bool voicePending(uint64_t now)const{return !request_.empty()&&now<requestExpires_;}
  std::string_view pendingRequest()const{return request_;}
  uint64_t pendingExpiry()const{return requestExpires_;}

@@ -12,6 +12,7 @@
 #include "wisp/shell/dotdock_scene.hpp"
 #include "wisp/shell/dotdock_usage_glance.hpp"
 #include "wisp/shell/dotdock_runway.hpp"
+#include "wisp/shell/dotdock_daily.hpp"
 #include "wisp/shell/native_talk_control.hpp"
 namespace wisp::shell {
 // UI-thread owned appliance shell. Identity is presentation, never account authority.
@@ -59,6 +60,8 @@ public:
     void set_native_audio_gesture(std::function<bool(NativeAudioGesture)> fn);
     void cancel_native_audio_recording();
     void set_durable_voice_state(DurableVoiceUi state);
+    enum class NativeVoiceProgress { Unknown, Queued, Processing, Failed };
+    void set_native_voice_progress(NativeVoiceProgress stage);
     bool mirror_talk_available() const;
     bool pairing_qa_update(unsigned generation,PairUi state,std::string_view public_payload={});
     bool pairing_qa_view(unsigned generation,std::string_view view);
@@ -106,7 +109,7 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps, Allowance, Routines, CatchupDetail, Watchtower, NextDot, BriefingLibrary, BriefingRead, DeliveryReceipts, QuickReask };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);
@@ -131,6 +134,13 @@ private:
     void render_activity(int width, bool completed);
     void render_daily(int width,bool detail);
     void render_catchup(int width);
+    void render_routines(int width);
+    void clear_daily_history(bool expired=false);
+    bool routine_status_visible() const;
+    dotdock::DailyHistory daily_history_;
+    Page routine_return_=Page::Updates;
+    uint64_t archive_selected_=0,archive_observed_=0;
+    bool routine_has_snapshot_=false;
     void render_attention(int width,bool reminders);
     void render_needs_you(int width);
     void render_allowance(int width);
@@ -180,6 +190,7 @@ private:
     NativeTalkControl native_talk_;
     bool durable_pairing_=false,durable_device_link_=false,has_linked_public_view_=false;
     DurableVoiceUi durable_voice_ui_=DurableVoiceUi::Idle;
+    NativeVoiceProgress native_voice_progress_=NativeVoiceProgress::Unknown;
     uint64_t durable_voice_until_=0;
     PairUi pairing_state_=PairUi::Idle;
     UnlinkUi unlink_ui_=UnlinkUi::None;

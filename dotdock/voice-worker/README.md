@@ -26,3 +26,10 @@ ambiguous publish, close its input and do not upload. Batch tool operations to
 reduce scheduling overhead, and measure the event-to-audio-ready path including
 the Dot job startup separately from ASR/TTS. A short `answer handoff wait` result
 measures control-plane delay rather than speech inference performance.
+
+
+## Early-wake worker compatibility
+
+For releases containing early wake, use prewake-duplex instead of duplex for the existing handler after the compatible gateway and migration are deployed with early dispatch off. Invoke the private worker as usual with its mode changed to prewake-duplex (e.g. python durable_worker.py prewake-duplex <private-config-file>). Send the same exact box/request_id newline object over private stdin from a genuine owner-authorized event. This mode waits only for the matching encrypted capture, never claims before upload. Three 8-second readiness calls maximum, bounded by 24s application deadline and original request expiry. Wrong request/device, cancelled/revoked/expired or denied/ambiguous result terminates. No duplicate wake, persistent daemon, idle polling, additional speech provider or retry of a consumed claim. Existing claim and matching reply/audio binding are unchanged. Older firmware remains upload-triggered; approved API mode uses its separate Site MCP event handler instead.
+
+Verify the audited worker sets ORT_DISABLE_TELEMETRY=1 before any ONNX Runtime import and calls onnxruntime.disable_telemetry_events() before ASR/VAD session/model initialization. Fail closed if opt-out fails, keep pinned public model assets local, and verify checksums. Never copy worker private config or keys across owners, into prompts, GitHub releases, logs or firmware.

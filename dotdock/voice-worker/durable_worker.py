@@ -24,7 +24,7 @@ class TimedHTTPS:
             self.conn.set_tunnel(self.host,443)
         else:self.conn=http.client.HTTPSConnection(self.host,443,timeout=12,context=tls)
     def post(self,route,data,headers):
-        if route not in ('context','claim','audio'):raise ValueError('route')
+        if route not in ('context','claim','audio','wait'):raise ValueError('route')
         start=time.perf_counter()
         self.conn.request('POST','/durable/worker/'+route,body=data,headers=headers)
         r=self.conn.getresponse()
@@ -48,8 +48,21 @@ class Worker:
     def sign(self,parts):
         return hmac.new(self.key,'\n'.join(map(str,parts)).encode(),hashlib.sha256).hexdigest()
     def call(self,path,body):
-        if path not in ('context','claim'):raise ValueError('path')
+        if path not in ('context','claim','wait'):raise ValueError('path')
         return self.http.post(path,json.dumps(body,separators=(',',':')).encode(),{'Content-Type':'application/json'})
+    def wait_ready(self,box,request):
+        # Exactly one event and at most three 8-second Site waits. No caller-
+        # supplied duration, fallback claims, cross-request polling or daemon.
+        if not hexstr(box,32) or not hexstr(request,32):raise ValueError('identifiers')
+        for _ in range(3):
+            t=millis();n=secrets.token_hex(16)
+            a={'box':box,'request_id':request,'ts':t,'nonce':n,'proof':self.sign(['dotdock/durable/worker/wait/v1',self.origin,box,request,t,n])}
+            with self.call('wait',a) as r:
+                x=json.loads(r.read(129))
+            if x=={'state':'ready'}:return
+            if x=={'state':'timed_out'}:raise ValueError('recording not ready')
+            if x!={'state':'waiting'}:raise ValueError('wait')
+        raise ValueError('recording not ready')
     def context(self,box,request):
         if not hexstr(box,32) or not hexstr(request,32):raise ValueError('identifiers')
         t=millis();n=secrets.token_hex(16)
@@ -66,7 +79,9 @@ class Worker:
         except Exception:return False
     def claim(self,box,request):
         result,_=self.claim_bound(box,request);return result
-    def claim_bound(self,box,request):
+    def claim_bound(self,box,request,prewake=False):
+        if prewake:
+            self.stage='wait_capture';self.wait_ready(box,request)
         self.stage='claim_context';b,state=self.context(box,request)
         if state!='uploaded':raise ValueError('already claimed')
         # Model initialization uses only local public weights, never the recording.
@@ -131,14 +146,14 @@ def read_message(deadline):
                 return value
         raise ValueError('message size')
     finally:buf[:]=b'\0'*len(buf)
-def duplex(w):
+def duplex(w,prewake=False):
     # One process, one claim, one answer. It cannot serve a second event or
     # wait indefinitely. The owner-scoped publish must succeed independently
     # before the caller sends the audio line; server audio route validates it.
     started=time.perf_counter()
     w.stage='duplex_input';a=read_message(time.monotonic()+10)
     if set(a)!=set(('box','request_id')):raise ValueError('claim fields')
-    claimed,b=w.claim_bound(a['box'],a['request_id'])
+    claimed,b=w.claim_bound(a['box'],a['request_id'],prewake)
     print(json.dumps(claimed),flush=True);del claimed,a
     # Leave the same exact HTTPS session idle, retaining no raw speech.
     # Never reconnect/retry after an ambiguous POST outcome.
@@ -151,13 +166,13 @@ def duplex(w):
     timing('duplex total',started)
     return x
 def main():
-    if len(sys.argv)!=3 or sys.argv[1] not in ('claim','audio','duplex'):return 2
+    if len(sys.argv)!=3 or sys.argv[1] not in ('claim','audio','duplex','prewake-duplex'):return 2
     w=None
     try:
         p=Path(sys.argv[2]);st=p.stat()
         if st.st_mode & 0o077 or st.st_size>12000:raise ValueError('permissions')
         w=Worker(json.loads(p.read_text()))
-        if sys.argv[1]=='duplex':x=duplex(w)
+        if sys.argv[1] in ('duplex','prewake-duplex'):x=duplex(w,sys.argv[1]=='prewake-duplex')
         else:
             a=json.loads(sys.stdin.buffer.read(8193))
             x=w.claim(a['box'],a['request_id']) if sys.argv[1]=='claim' else w.audio(a['box'],a['request_id'],a['spoken'],a['spoken_digest'])

@@ -12,7 +12,7 @@ class NativeRuntime {
  NvsStore storage_;DurableLink link_;TrustedTime time_;std::string origin_;
  IdleViewScope idleScope_=IdleViewScope::Disabled;
  std::shared_ptr<EspHttpsSession> https_;Transport transport_;Enrollment enrollment_;DurableDeviceClient client_;
- uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;
+ uint64_t next_=0,gestureNext_=0;bool waitingVoice_=false;bool restored_=false,renderConfirmed_=false;uint64_t workExpires_=0,dashboardRetry_=0;bool dashboardShown_=false,receivedDashboard_=false,statusDenied_=false;uint64_t unlinkNext_=0;bool unlinkWriteFailed_=false;int64_t nativeVoiceStartUs_=0;bool earlyNativeIntent_=false;
  public:
  NativeRuntime(nvs_handle_t,bool verifiedProtected,std::string_view origin,TrustedTime);
  NativeRuntime(ProtectedStore& protectedStorage,std::string_view origin,TrustedTime,
@@ -21,6 +21,8 @@ class NativeRuntime {
  bool compare(std::string_view);void cancelEnrollment();EnrollmentStep enrollmentStep()const;
  bool pushToTalk();
  bool nativeAudioEnabled()const{return idleScope_==IdleViewScope::ProtectedWorkOnly||idleScope_==IdleViewScope::ProtectedDashboard;}
+ bool beginNativeIntent();
+ void cancelNativeIntent();
  bool submitNativeAudio(std::span<uint8_t> wav);
  bool fetchNativePlayback(std::vector<uint8_t>& pcm);
  // Caller renders only into a verified private display sink. Poll returns
@@ -40,6 +42,7 @@ class NativeRuntime {
  std::string linkedBox()const;
  std::string appScope()const;
  bool waitingVoice()const{return waitingVoice_;}
+ VoicePollStage voicePollStage()const{return client_.voicePollStage();}
  bool takeStatusDenied(){const bool denied=statusDenied_||(client_.takeStatusDenied()&&nativeAudioEnabled());statusDenied_=false;if(denied){workExpires_=0;dashboardShown_=false;}return denied;}
 };
 }

@@ -40,7 +40,15 @@ export class NativeAudioChannel {
  async upload(r,b,now=Date.now()){
   must(now<r.expires&&b instanceof Uint8Array&&b.length===r.length+16&&eq(await sha(b),r.digest));
   const x=await this.voice.upload(r.owner,r.grant,b,now);must(x.request_id===r.request_id);
-  let wake='queued';try{await this.events.dispatch(x.request_id)}catch{wake='failed'}return {...x,wake}
+  let wake='queued';try{
+   const early=await this.events.prewakeState?.(x.request_id);
+   if(early?.prewake===1){must(['dispatching','delivered'].includes(early.state));}
+   else await this.events.dispatch(x.request_id);
+  }catch{wake='failed'}return {...x,wake}
+ }
+ async cancel(a,now=Date.now()){
+  must(exact(a,['box','request_id','ts','nonce','proof']));
+  const {r}=await this.proof('cancel',a,now);return {cancelled:await this.voice.cancel(r.owner,r.request_id)}
  }
  async playback(a,now=Date.now()){
   must(exact(a,['box','request_id','ts','nonce','proof']));

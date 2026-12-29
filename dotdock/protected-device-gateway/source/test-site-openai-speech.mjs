@@ -12,7 +12,7 @@ const d=deviceOffer(),box=d.qr.pairId,now=Date.now(),p=await link.begin(d.qr,own
 await link.ownerAccept(box,owner,p.code,now+1);await link.deviceAccept(box,await deviceConfirmationProof(keys.keys.reader.toString('hex'),box,keys.transcriptHash,keys.sas),now+2);
 const v=new DurableVoice(D1,wrap,origin,worker),rep=new DurableReply(D1,wrap,origin,worker);
 db.prepare("INSERT INTO durable_event_subscription(box,owner,revision,subscription_id,expires,state,wrapped) SELECT box,owner,revision,'fixture',?,'armed','fixture-only' FROM durable_link WHERE box=?").run(Date.now()+600000,box);
-let event='',allowed=false;const events={isArmed:async b=>b===box,dispatch:async id=>{event=id}};
+let event='',allowed=false;const events={isArmed:async b=>b===box,dispatch:async id=>{event=id;db.prepare("UPDATE durable_event_outbox SET state='delivered' WHERE request_id=?").run(id)}};
 const ch=new NativeAudioChannel({db:D1,wrap,origin,voice:v,reply:rep,events,authorizeNativeAudio:async()=>allowed});
 const sig=(k,s)=>createHmac('sha256',k).update(s).digest('hex'),nonce=()=>randomBytes(16).toString('hex'),sha=b=>createHash('sha256').update(b).digest('hex');
 const fresh=()=>({box,ts:Date.now(),nonce:nonce()});let a=fresh();a.proof=sig(keys.keys.reader,voiceText(origin,owner,box,a.ts,a.nonce));

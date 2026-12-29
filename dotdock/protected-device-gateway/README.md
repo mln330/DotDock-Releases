@@ -26,3 +26,8 @@ deployment or permission to read any person's account.
 ### Optional API-credit speech
 
 The external speech worker remains the default. See [OpenAI speech provider](OPENAI-SPEECH.md) for the explicitly enabled Site-only ASR/TTS option, account/billing authorization, event-handler change, current runtime constraints, and validation/rollback checklist. No API calls occur in the default mode.
+
+
+### Optional early voice wake
+
+Releases containing migration 0020_voice_prewake.sql add a device-signed intent route to the same gateway. Set DD_PREWAKE_ENABLED=1 only after the compatible gateway and updated private worker/event handler are ready for the verified owner and device. The event schema remains opaque box/request_id; never duplicate callbacks or create a second subscription. With the flag off or separately approved API speech selected, the compatible intent route defers the event until encrypted upload. Older devices use their legacy route. No new owner data scope, additional Site, provider or persistent listener is added. See [owner setup and release order](../../docs/DOT-AGENT-SETUP.md).

@@ -145,6 +145,12 @@ void unlinkUi(wisp::app::App& app,Home::UnlinkUi state){
 void voice(wisp::app::App& app,Voice state){
  (void)app.ui()->post([&app,state]{if(auto* h=panel(app))h->dotdock_panel().set_durable_voice_state(state);});
 }
+void voiceStage(wisp::app::App& app,ddprod::VoicePollStage stage){
+ const auto progress=stage==ddprod::VoicePollStage::Queued?Home::NativeVoiceProgress::Queued:
+                     stage==ddprod::VoicePollStage::Processing?Home::NativeVoiceProgress::Processing:
+                     stage==ddprod::VoicePollStage::Failed?Home::NativeVoiceProgress::Failed:Home::NativeVoiceProgress::Unknown;
+ (void)app.ui()->post([&app,progress]{if(auto* h=panel(app))h->dotdock_panel().set_native_voice_progress(progress);});
+}
 bool render(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view view,bool exactVoice){
  if(!securePanelReady()||unlinkRequested.load())return false;
  bool result=false;
@@ -270,6 +276,9 @@ void run(void* raw){
  // hardware, grant each data scope, and arm voice; selection grants nothing.
  ddprod::NativeRuntime runtime(linkStore,selectedOrigin,[&app]{return trustedNow(app);},approvedOrigin,dashboardEnabled);
  linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false;uint64_t nextPlayback=0;
+#ifdef DOTDOCK_VOICE_PREWAKE
+ bool intentAttempted=false;
+#endif
  std::string pending;
  if(runtime.nativeAudioEnabled()){
   captureResults=xQueueCreate(1,sizeof(CapturePacket*));
@@ -375,23 +384,39 @@ void run(void* raw){
    if(idle){ota_service(app);continue;}
   }
 
-  if(!trustedNow(app)){nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
+  if(!trustedNow(app)){
+   nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
    CapturePacket* p=nullptr;if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){if(p->data.ok())ddmail::wipe(p->data.span());delete p;captureInFlight.store(false);}
    vTaskDelay(pdMS_TO_TICKS(250));continue;}
   if(runtime.nativeAudioEnabled()){
+#ifdef DOTDOCK_VOICE_PREWAKE
+   if(captureInFlight.load()&&!intentAttempted){
+    intentAttempted=true;
+    if(!captureCancelled.load()&&!unlinkRequested.load())(void)runtime.beginNativeIntent();
+   }
+#endif
    CapturePacket* p=nullptr;
    if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){
     nativeReady.store(false);captureInFlight.store(false);
     auto data=std::move(p->data);delete p;painted=false;rendered=false;pending.clear();nextPlayback=0;
     if(data.ok()&&!unlinkRequested.load()&&!captureCancelled.load()){const bool sent=runtime.submitNativeAudio(data.span());ddmail::wipe(data.span());voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
-    else {if(data.ok())ddmail::wipe(data.span());voice(app,Voice::Unavailable);}
+    else {runtime.cancelNativeIntent();if(data.ok())ddmail::wipe(data.span());voice(app,Voice::Unavailable);}
+#ifdef DOTDOCK_VOICE_PREWAKE
+    intentAttempted=false;
+#endif
    }
+#ifdef DOTDOCK_VOICE_PREWAKE
+   if(captureInFlight.load()){vTaskDelay(pdMS_TO_TICKS(25));continue;}
+   // Capture task failure/queue failure may clear in-flight without a packet.
+   if(intentAttempted){runtime.cancelNativeIntent();intentAttempted=false;}
+#endif
    nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));
   }
   if(!runtime.nativeAudioEnabled()&&!pending.empty()&&runtime.waitingVoice()&&render(app,runtime,pending,true)){
    rendered=runtime.renderedVoice();if(rendered){for(volatile char& ch:pending)ch=0;pending.clear();}
   }
-  const bool before=runtime.waitingVoice();std::string view;const bool got=runtime.tick(view);const auto step=runtime.enrollmentStep();
+  const bool before=runtime.waitingVoice();const auto previousVoiceStage=runtime.voicePollStage();std::string view;const bool got=runtime.tick(view);const auto step=runtime.enrollmentStep();
+  if(runtime.nativeAudioEnabled()&&runtime.waitingVoice()&&runtime.voicePollStage()!=previousVoiceStage&&!unlinkRequested.load())voiceStage(app,runtime.voicePollStage());
   if(runtime.takeStatusDenied())(void)app.ui()->post([&app]{if(auto* h=panel(app))h->dotdock_panel().set_status_link(false);});
   if(step!=seen){
    if(step==ddprod::EnrollmentStep::Compare)update(app,generation,Ui::Compare,std::string(runtime.compareCode()));

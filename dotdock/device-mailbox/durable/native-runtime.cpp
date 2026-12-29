@@ -37,7 +37,7 @@ NativeRuntime::NativeRuntime(ProtectedStore& protectedStorage,std::string_view o
 bool NativeRuntime::restore(){restored_=enrollment_.restore();return restored_&&link_.active();}
  bool NativeRuntime::beginUnlink(){
   // Hide/stop normal runtime even if sealing the pending flag fails.
-  waitingVoice_=renderConfirmed_=false;nativeVoiceStartUs_=0;https_->reset();workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;client_.resetSession();
+  waitingVoice_=renderConfirmed_=earlyNativeIntent_=false;nativeVoiceStartUs_=0;https_->reset();workExpires_=dashboardRetry_=0;dashboardShown_=receivedDashboard_=statusDenied_=false;client_.resetSession();
   unlinkWriteFailed_=!link_.markUnlinkPending();unlinkNext_=0;
   return !unlinkWriteFailed_;
  }
@@ -51,11 +51,43 @@ bool NativeRuntime::isLinked()const{return link_.active()&&!unlinkWriteFailed();
 std::string NativeRuntime::linkedBox()const{const auto* l=link_.linked();return l?tohex(l->box):std::string{};}
 std::string NativeRuntime::appScope()const{const auto* l=link_.linked();return l&&isLinked()?tohex(l->owner)+tohex(l->site)+tohex(l->box):std::string{};}
 bool NativeRuntime::pushToTalk(){const auto now=time_?time_():0;if(!now||!isLinked()||!client_.requestVoice(now))return false;waitingVoice_=true;renderConfirmed_=false;next_=now+2000;return true;}
+bool NativeRuntime::beginNativeIntent(){
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_VOICE_PREWAKE)
+ // Caller is the sole durable task and invokes only after real PTT Start.
+ // The independent capture task may record concurrently; never wake at idle.
+ const auto now=time_?time_():0;
+ if(!nativeAudioEnabled()||!now||!isLinked()||waitingVoice_||earlyNativeIntent_)return false;
+ earlyNativeIntent_=client_.requestVoice(now,true);return earlyNativeIntent_;
+#else
+ return false;
+#endif
+}
+void NativeRuntime::cancelNativeIntent(){
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_VOICE_PREWAKE)
+ const auto* l=link_.linked();if(!earlyNativeIntent_)return;
+ waitingVoice_=false;renderConfirmed_=false;
+ const auto now=time_?time_():0;
+ if(!now)return;
+ earlyNativeIntent_=false;
+ if(!l||!client_.voicePending(now))return;
+ NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
+ std::string body,nonce;
+ if(!audioProof(*l,c,"cancel",now,{},body,nonce))return;
+ const auto r=https_->post(origin_,"/durable/device/voice/audio-cancel",body,256,now>=1600000000000ULL);
+ if(r.status==200&&r.body=="{\"cancelled\":true}")client_.clearVoiceRequest();
+#endif
+}
 bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav){
 #if CONFIG_IDF_TARGET_ESP32S3
  nativeVoiceStartUs_=esp_timer_get_time();const auto requestStart=nativeVoiceStartUs_;
- const auto fail=[&](){https_->reset();voiceMetric("submit_failed",nativeVoiceStartUs_,false);nativeVoiceStartUs_=0;ddmail::wipe(wav);return false;};
- if(!nativeAudioEnabled()||!validWav(wav)||!pushToTalk())return fail();
+ const auto fail=[&](){cancelNativeIntent();https_->reset();voiceMetric("submit_failed",nativeVoiceStartUs_,false);nativeVoiceStartUs_=0;ddmail::wipe(wav);return false;};
+ if(!nativeAudioEnabled()||!validWav(wav))return fail();
+#ifdef DOTDOCK_VOICE_PREWAKE
+ if(!earlyNativeIntent_||!client_.voicePending(time_?time_():0))return fail();
+ waitingVoice_=true;renderConfirmed_=false;next_=(time_?time_():0)+2000;
+#else
+ if(!pushToTalk())return fail();
+#endif
  voiceMetric("request",requestStart,true);
  const auto* l=link_.linked();if(!l)return fail();
  NativeAudioContext c{origin_,tohex(l->owner),tohex(l->box),std::string(client_.pendingRequest()),client_.pendingExpiry()};
@@ -79,7 +111,7 @@ bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav){
  const auto* id=parsed.value().find("request_id");const auto* wake=parsed.value().find("wake");
  const bool queued=id&&id->type()==wisp::Value::Type::String&&id->as_string()==c.request&&wake&&wake->type()==wisp::Value::Type::String&&wake->as_string()=="queued";
  if(!queued){return fail();}
- voiceMetric("capture_done_to_event_queued",nativeVoiceStartUs_,true);return true;
+ voiceMetric("capture_done_to_event_queued",nativeVoiceStartUs_,true);earlyNativeIntent_=false;return true;
 #else
  (void)wav;return false;
 #endif

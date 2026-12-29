@@ -20,6 +20,7 @@ const ctx=(o,r)=>[o,r.owner,r.box,r.request_id,r.scope,r.grant_id,r.expires].joi
 export const audioProofText=(o,r,spDigest,wavDigest,ts,nonce)=>['dotdock/durable/reply/audio/v1',ctx(o,r),spDigest,wavDigest,ts,nonce].join('\n');
 // Device learns only request_id and expires from its request; it never needs the phone grant or worker scope.
 export const deviceReplyText=(o,r,ts,nonce)=>['dotdock/durable/reply/read/v1',o,r.owner,r.box,r.request_id,r.expires,ts,nonce].join('\n');
+export const deviceStageText=(o,r,ts,nonce,stage)=>['dotdock/durable/reply/stage/v1',o,r.owner,r.box,r.request_id,r.expires,ts,nonce,stage].join('\n');
 export const deviceAckText=(o,r,seq,ts,nonce)=>['dotdock/durable/reply/ack/v1',o,r.owner,r.box,r.request_id,r.expires,seq,ts,nonce].join('\n');
 const exact=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===k.slice().sort().join(',');
 function wav(b){
@@ -79,14 +80,31 @@ export class DurableReply{
   this.db.prepare("DELETE FROM durable_nonce WHERE box=? AND until_ms<=?").bind(r.box,now),
   this.db.prepare(`INSERT OR IGNORE INTO durable_nonce(box,nonce,until_ms,receipt_id) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM durable_nonce WHERE box=?)<128 AND ${lease}`).bind(r.box,a.nonce,Math.max(now,a.ts)+60000,receipt,r.box,...args(r))
  ]}
- async deviceRead(a,now=Date.now()){
+ async devicePoll(a,now=Date.now()){
   must(exact(a,['request_id','box','nonce','ts','proof'])&&hex(a.request_id,32)&&hex(a.box,32)&&hex(a.nonce,32)&&validTime(a.ts,now));
-  const r=await this.req(a.request_id,now),l=await this.link(r),k=await openKeys(l,this.wrap);
+  // Uploaded permits a truthful queue receipt before the one-use claim;
+  // no audio, private content or reply is returned before claim.
+  const r=await this.db.prepare("SELECT * FROM durable_voice WHERE request_id=? AND state IN ('uploaded','claimed') AND expires>?").bind(a.request_id,now).first();must(r);
+  const l=await this.link(r),k=await openKeys(l,this.wrap);
   must(a.box===r.box&&eq(a.proof,await mac(k.reader,deviceReplyText(this.origin,r,a.ts,a.nonce))));
   const receipt=rnd(),batch=await this.nonceBatch(r,a,now,receipt);
-  const result=await this.db.batch([...batch,this.db.prepare(`SELECT wire FROM durable_voice_reply WHERE request_id=? AND owner=? AND box=? AND revision=? AND expires>? AND device_delivered=0 AND audio_state!='revoked' AND ${lease} AND ${readyVoice} AND EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)`).bind(r.request_id,r.owner,r.box,r.revision,now,...args(r),...vv(r,now),r.box,a.nonce,receipt)]);
-  must(result[1].meta.changes===1&&result[2].results?.length===1&&result[2].results[0].wire);return result[2].results[0].wire;
+  const result=await this.db.batch([...batch,this.db.prepare(`SELECT wire FROM durable_voice_reply WHERE request_id=? AND owner=? AND box=? AND revision=? AND expires>? AND device_delivered=0 AND audio_state!='revoked' AND ${lease} AND ${readyVoice} AND EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)`).bind(r.request_id,r.owner,r.box,r.revision,now,...args(r),...vv(r,now),r.box,a.nonce,receipt),
+   this.db.prepare(`SELECT CASE WHEN v.state='claimed' THEN 'processing' WHEN e.state='failed' THEN 'failed' ELSE 'queued' END AS stage
+    FROM durable_voice v JOIN durable_event_outbox e ON e.request_id=v.request_id AND e.box=v.box AND e.owner=v.owner AND e.revision=v.revision
+    JOIN durable_event_subscription s ON s.box=v.box AND s.owner=v.owner AND s.revision=v.revision AND s.state='armed' AND s.expires>?
+    WHERE v.request_id=? AND v.owner=? AND v.box=? AND v.revision=? AND v.expires>? AND e.expires>?
+    AND v.state IN ('uploaded','claimed') AND e.state IN ('queued','dispatching','delivered','failed')
+    AND ${lease} AND NOT EXISTS(SELECT 1 FROM durable_voice_reply WHERE request_id=v.request_id)
+    AND EXISTS(SELECT 1 FROM durable_nonce WHERE box=? AND nonce=? AND receipt_id=?)`).bind(now,r.request_id,r.owner,r.box,r.revision,now,now,...args(r),r.box,a.nonce,receipt)]);
+  must(result[1].meta.changes===1);
+  if(result[2].results?.length===1&&result[2].results[0].wire)return {status:200,body:result[2].results[0].wire};
+  must(result[3].results?.length===1);const stage=result[3].results[0].stage;
+  must(['queued','processing','failed'].includes(stage));
+  return {status:202,body:JSON.stringify({stage,proof:await mac(k.reader,deviceStageText(this.origin,r,a.ts,a.nonce,stage))})};
  }
+ // Current fixtures and any in-process callers retain their original
+ // reply-only contract; HTTP uses devicePoll for backwards-compatible 202.
+ async deviceRead(a,now=Date.now()){const p=await this.devicePoll(a,now);must(p.status===200);return p.body;}
  // A lost HTTPS response does not consume voice display ciphertext. The exact
  // signed, sequence-bound render acknowledgement consumes it. Fresh nonce
  // retries after a lost ACK response are idempotent until request expiry.
