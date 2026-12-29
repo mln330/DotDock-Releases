@@ -302,26 +302,17 @@ void DotDockHome::clicked(lv_event_t* e) {
     static_cast<DotDockHome*>(lv_event_get_user_data(e))->action(id);
 }
 void DotDockHome::set_native_audio_gesture(std::function<bool(NativeAudioGesture)> fn){
-    cancel_native_audio_hold();native_audio_gesture_=std::move(fn);shown_key_.clear();if(root_)refresh();
+    cancel_native_audio_recording();native_audio_gesture_=std::move(fn);shown_key_.clear();if(root_)refresh();
 }
-void DotDockHome::cancel_native_audio_hold(){
-    if(native_audio_held_&&native_audio_gesture_)native_audio_gesture_(NativeAudioGesture::Cancel);
-    native_audio_held_=false;native_audio_label_=nullptr;
+void DotDockHome::cancel_native_audio_recording(){
+    if(native_talk_.recording()){native_talk_.cancel(native_audio_gesture_);shown_key_.clear();}
 }
-void DotDockHome::native_audio_event(lv_event_t* e){
-    auto* self=static_cast<DotDockHome*>(lv_event_get_user_data(e));const auto code=lv_event_get_code(e);
-    if(!self||!self->native_audio_gesture_)return;
-    if(code==LV_EVENT_PRESSED){
-        if(self->native_audio_held_||!self->durable_device_link_||!self->wifi_ready_||self->durable_voice_ui_==DurableVoiceUi::Connecting||self->durable_voice_ui_==DurableVoiceUi::WaitingNative)return;
-        if(!self->native_audio_gesture_(NativeAudioGesture::Press))return;
-        self->native_audio_held_=true;if(self->native_audio_label_)lv_label_set_text(self->native_audio_label_,"Listening…");
-    }else if(code==LV_EVENT_RELEASED&&self->native_audio_held_){
-        self->native_audio_held_=false;const bool ok=self->native_audio_gesture_(NativeAudioGesture::Release);
-        if(self->durable_voice_ui_!=DurableVoiceUi::WaitingNative){self->durable_voice_ui_=ok?DurableVoiceUi::Connecting:DurableVoiceUi::Unavailable;self->durable_voice_until_=ok?os::now_ms()+25000:0;}self->shown_key_.clear();
-        if(self->native_audio_label_)lv_label_set_text(self->native_audio_label_,self->durable_voice_ui_==DurableVoiceUi::WaitingNative?"Thinking…":ok?"Sending…":"Try again");
-    }else if(code==LV_EVENT_PRESS_LOST||code==LV_EVENT_DELETE){
-        const bool held=self->native_audio_held_;self->cancel_native_audio_hold();if(held)self->shown_key_.clear();
-    }
+void DotDockHome::finish_native_audio_recording(){
+    if(!native_talk_.recording())return;
+    const bool ok=native_talk_.stop(native_audio_gesture_);
+    durable_voice_ui_=ok?DurableVoiceUi::Connecting:DurableVoiceUi::Unavailable;
+    durable_voice_until_=ok?os::now_ms()+25000:0;
+    shown_key_.clear();
 }
 void DotDockHome::begin_sample() {
 #ifdef DOTDOCK_SYNTHETIC_DEMO
@@ -368,16 +359,16 @@ bool DotDockHome::mirror_talk_available() const {
     return page_==Page::Home&&durable_pairing_&&durable_device_link_&&wifi_ready_&&durable_voice_ui_!=DurableVoiceUi::Connecting&&durable_voice_ui_!=DurableVoiceUi::WaitingPhone&&durable_voice_ui_!=DurableVoiceUi::WaitingNative&&!native_audio_gesture_;
 }
 void DotDockHome::set_durable_voice_state(DurableVoiceUi state){
-    if(durable_voice_ui_==state)return;
+    if(durable_voice_ui_==state&&!native_talk_.recording())return;
+    native_talk_.completed();
     durable_voice_ui_=state;
-    if(native_audio_held_&&native_audio_label_&&state==DurableVoiceUi::WaitingNative)lv_label_set_text(native_audio_label_,"Thinking…");
     durable_voice_until_=state==DurableVoiceUi::Connecting?os::now_ms()+25000:0;
     shown_key_.clear();if(root_)refresh();
 }
 void DotDockHome::set_durable_device_link(bool active){
     if(active&&unlink_ui_!=UnlinkUi::None)return;
     if(durable_device_link_==active)return;
-    durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_hold();}
+    durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();}
     if(ptt_badge_){lv_label_set_text(ptt_badge_,active?"Linked":"Offline");lv_obj_set_style_text_color(ptt_badge_,aurora::rgb(active?teal:muted),0);}shown_key_.clear();if(root_)refresh();
 }
 // Own the visual privacy boundary immediately after local confirmation,
@@ -387,7 +378,7 @@ void DotDockHome::set_durable_device_link(bool active){
     unlink_ui_=state;
     if(state==UnlinkUi::None){page_=Page::Details;shown_key_.clear();if(root_)refresh();return;}
     page_=Page::UnlinkConfirm;durable_device_link_=false;has_linked_public_view_=false;
-    cancel_native_audio_hold();durable_voice_ui_=DurableVoiceUi::Idle;durable_voice_until_=0;
+    cancel_native_audio_recording();durable_voice_ui_=DurableVoiceUi::Idle;durable_voice_until_=0;
     // Explicitly wipe account snapshot strings, then release models.
     const auto erase=[](std::string& s){for(volatile char& c:s)c=0;s.clear();};
     for(auto& x:work_items_){erase(x.title);erase(x.detail);}
@@ -538,6 +529,8 @@ void DotDockHome::change_display_preference(DisplayPreference which,int value){
 }
 void DotDockHome::action(unsigned id) {
     const auto now = fixture_now();
+    // Navigating away from the visible microphone control discards recording.
+    if(native_talk_.recording()&&id!=310)cancel_native_audio_recording();
     if(page_==Page::SoftwareUpdate&&((software_update_.busy&&!software_update_.checking)||software_update_.restarting)&&id>=100&&id<=103)return;
     if(id==305){if(open_wifi_)open_wifi_();return;}
     if(id==860&&(page_==Page::Settings||page_==Page::Home)&&read_software_update_){
@@ -608,8 +601,14 @@ void DotDockHome::action(unsigned id) {
     if(id>=850&&id<850+kTextSizes.size()&&page_==Page::TextSize){
         change_display_preference(DisplayPreference::TextSize,id-850);return;
     }
-    if(id==310&&durable_pairing_&&durable_device_link_&&wifi_ready_&&pairing_action_){
-        if(durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingPhone||durable_voice_ui_==DurableVoiceUi::WaitingNative||native_audio_gesture_)return;
+    if(id==310&&page_==Page::Home&&durable_pairing_&&durable_device_link_&&wifi_ready_&&pairing_action_){
+        if(native_talk_.recording()){finish_native_audio_recording();refresh();return;}
+        if(durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingPhone||durable_voice_ui_==DurableVoiceUi::WaitingNative)return;
+        if(native_audio_gesture_){
+            const bool started=native_talk_.start(os::now_ms(),native_audio_gesture_);
+            durable_voice_ui_=started?DurableVoiceUi::Idle:DurableVoiceUi::Unavailable;
+            durable_voice_until_=0;shown_key_.clear();refresh();return;
+        }
         set_durable_voice_state(DurableVoiceUi::Connecting);pairing_action_(PairAction::Sample,pairing_generation_);return;
     }
     if(id==306&&pairing_action_&&wifi_ready_&&(page_!=Page::Pairing||pairing_state_==PairUi::Failed)){
@@ -619,7 +618,7 @@ void DotDockHome::action(unsigned id) {
     if(id==309&&page_==Page::Pairing&&pairing_state_==PairUi::Active){pairing_state_=PairUi::Requesting;pairing_action_(PairAction::Sample,pairing_generation_);shown_key_.clear();refresh();return;}
     if(id==308&&page_==Page::Pairing){cancel_pairing_qa();page_=Page::Home;shown_key_.clear();refresh();return;}
     if (id >= 100 && id <= 103) {
-        cancel_native_audio_hold();
+        cancel_native_audio_recording();
         if(page_==Page::Pairing)cancel_pairing_qa();
         if(ptt_!=Ptt::Off&&ptt_!=Ptt::Idle)ptt_cancel();
         if(ptt_live_)clear_ptt_view();
@@ -710,10 +709,10 @@ void DotDockHome::refresh() {
     if(timer_until_&&ms>=timer_until_)timer_until_=0;
     const bool wifi_now=wifi_connected_&&wifi_connected_();
     if(wifi_ready_!=wifi_now){wifi_ready_=wifi_now;shown_key_.clear();
-        if(!wifi_now)cancel_native_audio_hold();
+        if(!wifi_now)cancel_native_audio_recording();
         if(!wifi_now&&page_==Page::Pairing){cancel_pairing_qa();page_=Page::Home;}
     }
-    if(native_audio_held_)return;
+    if(native_talk_.expired(ms))finish_native_audio_recording();
     if(durable_voice_until_&&ms>=durable_voice_until_){durable_voice_until_=0;durable_voice_ui_=DurableVoiceUi::Unavailable;shown_key_.clear();}
     if(status_linked_&&status_until_&&ms>=status_until_){status_until_=0;detail_title_.clear();detail_id_=0;work_items_.clear();completed_items_.clear();completed_available_=false;daily_reports_.clear();reminders_.clear();actions_.clear();work_available_=reports_available_=reminders_available_=actions_available_=false;usage_.clear();shown_key_.clear();}
     const auto now = fixture_now();
@@ -766,6 +765,7 @@ void DotDockHome::refresh() {
                             ":" + std::to_string(bool(listening_until_)) + ":" +
                             std::to_string(profile_) + ":" + std::to_string(grams_) + ":" + note_ +
                             ":" + std::string("timer") + ":"+std::to_string(int(ptt_))+":"+ptt_transcript_+":"+std::to_string(ptt_error_) +
+                            ":native:"+std::to_string(native_talk_.recording())+":"+std::to_string(int(durable_voice_ui_)) +
                             (page_ == Page::Home && session_.state() == dotdock::State::Idle && !listening_until_ ? ":"+usage_.render_key(ms) : "");
     if (key != shown_key_) {
         shown_key_ = key;
@@ -890,26 +890,25 @@ void DotDockHome::render_work_summary(int w) {
     const bool canTalk=session_.state()!=dotdock::State::Unpaired&&(!status_linked_||ptt_live_);
     const bool needWifi=open_wifi_&&!wifi_ready_;
     const bool linkedVoice=durable_pairing_&&durable_device_link_&&wifi_ready_;
+    const bool recording=linkedVoice&&native_talk_.recording();
     const bool voiceBusy=linkedVoice&&(durable_voice_ui_==DurableVoiceUi::Connecting||durable_voice_ui_==DurableVoiceUi::WaitingPhone||durable_voice_ui_==DurableVoiceUi::WaitingNative);
     const bool voiceRetry=linkedVoice&&(durable_voice_ui_==DurableVoiceUi::Unavailable||durable_voice_ui_==DurableVoiceUi::TimedOut);
-    const std::string voiceText=durable_voice_ui_==DurableVoiceUi::Connecting?"Connecting...":durable_voice_ui_==DurableVoiceUi::WaitingPhone?"Use phone audio":durable_voice_ui_==DurableVoiceUi::WaitingNative?"Thinking…":durable_voice_ui_==DurableVoiceUi::Unavailable?"Voice unavailable":durable_voice_ui_==DurableVoiceUi::TimedOut?"Voice timed out":native_audio_gesture_?"Hold to talk":"Talk to "+name_;
+    const std::string voiceText=recording?"Stop recording":durable_voice_ui_==DurableVoiceUi::Connecting?"Sending…":durable_voice_ui_==DurableVoiceUi::WaitingPhone?"Use phone audio":durable_voice_ui_==DurableVoiceUi::WaitingNative?"Thinking…":durable_voice_ui_==DurableVoiceUi::Unavailable?"Voice unavailable":durable_voice_ui_==DurableVoiceUi::TimedOut?"Voice timed out":native_audio_gesture_?"Push to talk":"Talk to "+name_;
     const bool canPair=pairing_action_&&wifi_ready_&&!canTalk&&!status_linked_&&!linkedVoice;
 #ifdef DOTDOCK_APPLIANCE_DURABLE
     const bool needsSecureSetup=wifi_ready_&&!pairing_action_&&!canTalk&&!status_linked_&&!linkedVoice;
 #else
     const bool needsSecureSetup=false;
 #endif
-    auto* ask=button(content_,14,300,w-28,49,"",needWifi?305:linkedVoice?310:canPair?306:needsSecureSetup?(site_selector_?314:303):1,this,clicked,voiceRetry?0xDDA06A:voiceBusy?surface:needsSecureSetup?surface:needWifi||canTalk||canPair||linkedVoice?teal:0x4A515A);
+    auto* ask=button(content_,14,300,w-28,49,"",needWifi?305:linkedVoice?310:canPair?306:needsSecureSetup?(site_selector_?314:303):1,this,clicked,recording?0xDDA06A:voiceRetry?0xDDA06A:voiceBusy?surface:needsSecureSetup?surface:needWifi||canTalk||canPair||linkedVoice?teal:0x4A515A);
     lv_obj_set_style_radius(ask,23,0);
-    auto* askLabel=label(ask,needWifi||canPair||needsSecureSetup?16:53,8,needWifi||canPair||needsSecureSetup?w-60:w-90,needWifi?"Set up Wi-Fi":linkedVoice?voiceText:canPair?(durable_pairing_?"Link your Dot":"Test secure link"):needsSecureSetup?(site_selector_?"Choose account Site":"Dot setup required"):canTalk?"Talk to "+name_:status_linked_?"Voice offline":"Link your Dot",(needsSecureSetup||(linkedVoice&&(voiceRetry||voiceBusy)))?20:24,voiceBusy||needsSecureSetup?muted:needWifi||canTalk||canPair||linkedVoice?bg:muted,true);
-    if(linkedVoice&&native_audio_gesture_&&!voiceBusy){
-        native_audio_label_=askLabel;
-        lv_obj_add_event_cb(ask,native_audio_event,LV_EVENT_PRESSED,this);
-        lv_obj_add_event_cb(ask,native_audio_event,LV_EVENT_RELEASED,this);
-        lv_obj_add_event_cb(ask,native_audio_event,LV_EVENT_PRESS_LOST,this);
-        lv_obj_add_event_cb(ask,native_audio_event,LV_EVENT_DELETE,this);
+    label(ask,needWifi||canPair||needsSecureSetup?16:53,8,needWifi||canPair||needsSecureSetup?w-60:w-90,needWifi?"Set up Wi-Fi":linkedVoice?voiceText:canPair?(durable_pairing_?"Link your Dot":"Test secure link"):needsSecureSetup?(site_selector_?"Choose account Site":"Dot setup required"):canTalk?"Talk to "+name_:status_linked_?"Voice offline":"Link your Dot",(needsSecureSetup||(linkedVoice&&(voiceRetry||voiceBusy)))?20:24,voiceBusy||needsSecureSetup?muted:needWifi||canTalk||canPair||linkedVoice?bg:muted,true);
+    if(!needWifi){
+        if(recording)box(ask,25,15,18,18,bg,2);
+        else if(canTalk||linkedVoice)mic(ask,24,10);
+        else if(!canPair&&!needsSecureSetup)lv_obj_add_state(ask,LV_STATE_DISABLED);
+        if(voiceBusy)lv_obj_add_state(ask,LV_STATE_DISABLED);
     }
-    if(!needWifi){if(canTalk||linkedVoice)mic(ask,24,10);else if(!canPair&&!needsSecureSetup)lv_obj_add_state(ask,LV_STATE_DISABLED);if(voiceBusy)lv_obj_add_state(ask,LV_STATE_DISABLED);}
 }
 void DotDockHome::render_activity(int w,bool completed) {
     const bool available=completed?completed_visible():work_visible();

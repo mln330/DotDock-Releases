@@ -16,6 +16,8 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "wisp/app/app.hpp"
+#include "wisp/app/power_manager.hpp"
+#include "wisp/core/wakelock.hpp"
 #include "wisp/shell/home.hpp"
 #include "wisp/shell/shell.hpp"
 #include "wisp/ui/ui_runtime.hpp"
@@ -51,10 +53,10 @@ struct OriginCommand{std::array<char,161> origin{};};
 QueueHandle_t originQueue=nullptr;
 #endif
 std::atomic<unsigned> current{0};
-// UI gesture only: 0 idle, 1 physically held, 2 released, 3 cancelled.
+// UI gesture only: 0 idle, 1 explicitly recording, 2 stopped, 3 cancelled.
 // No always-on or remote microphone; only the actual native Talk control.
 std::atomic<unsigned> captureState{0};
-std::atomic<bool> nativeReady{false},captureInFlight{false},captureLimit{false},unlinkRequested{false};
+std::atomic<bool> nativeReady{false},captureInFlight{false},captureLimit{false},captureCancelled{false},unlinkRequested{false};
 TaskHandle_t captureTask=nullptr;QueueHandle_t captureResults=nullptr;
 std::mutex gestureGate;
 struct CapturePacket {wisp::os::LargeBuffer data;};
@@ -62,21 +64,25 @@ struct CapturePacket {wisp::os::LargeBuffer data;};
 using Gesture=Home::NativeAudioGesture;
 bool audioGesture(Gesture action){
  std::lock_guard lock(gestureGate);
- if(action==Gesture::Press){
+ if(action==Gesture::Start){
   unsigned expected=0;if(!captureTask||!nativeReady.exchange(false)||!captureState.compare_exchange_strong(expected,1))return false;
-  ota_interrupt_check();captureLimit.store(false);captureInFlight.store(true);xTaskNotifyGive(captureTask);return true;
+  ota_interrupt_check();captureLimit.store(false);captureCancelled.store(false);captureInFlight.store(true);xTaskNotifyGive(captureTask);return true;
  }
+ if(action==Gesture::Cancel)captureCancelled.store(true);
  unsigned expected=1;
- if(captureState.compare_exchange_strong(expected,action==Gesture::Release?2:3))return true;
- return action==Gesture::Release&&captureLimit.load();
+ if(captureState.compare_exchange_strong(expected,action==Gesture::Stop?2:3))return true;
+ return action==Gesture::Stop&&captureLimit.load();
 }
 wisp::os::LargeBuffer capture(wisp::app::App& app){
+ wisp::core::WakeLock screen(app.wakelocks(),"system.dotdock.recording",wisp::core::WakeLockKind::Screen,"native voice recording");
+ wisp::core::WakeLock cpu(app.wakelocks(),"system.dotdock.recording",wisp::core::WakeLockKind::Cpu,"native voice recording");
  auto audio=app.registry().get<wisp::hal::AudioIn>("audio_in.main");
  auto data=wisp::os::LargeBuffer::allocate(ddprod::AudioMax);size_t count=0;bool ok=data.ok()&&audio&&captureState.load()==1;
  if(ok)ok=bool(audio->open({16000,1}));
  if(ok){
   const auto start=esp_timer_get_time();
   while(captureState.load()==1&&count<160000&&esp_timer_get_time()-start<10000000){
+   if(app.power_manager()&&app.power_manager()->standby()){captureCancelled.store(true);unsigned expected=1;captureState.compare_exchange_strong(expected,3);break;}
    const auto cap=std::min<size_t>(320,160000-count);
    const auto n=audio->read(reinterpret_cast<int16_t*>(data.data()+44)+count,cap);
    if(!n||n.value()>cap||!n.value()){ok=false;break;}count+=n.value();
@@ -84,10 +90,10 @@ wisp::os::LargeBuffer capture(wisp::app::App& app){
   audio->close();
  }
  // Never send a cancelled capture. At the 10s limit, submit only exactly
- // microphone samples acquired while the physical control was held.
+ // microphone samples acquired during the explicitly started recording.
  unsigned held=1;if(captureState.compare_exchange_strong(held,2))captureLimit.store(true);
  const auto state=captureState.exchange(0);
- if(!ok||state!=2||count<1600){if(data.ok())ddmail::wipe(data.span());return {};}
+ if(!ok||state!=2||captureCancelled.load()||count<1600){if(data.ok())ddmail::wipe(data.span());return {};}
  data.truncate(44+count*2);if(!ddprod::wavHeader(data.span())){ddmail::wipe(data.span());return {};}return data;
 }
 void captureWorker(void* raw){
@@ -277,7 +283,7 @@ void run(void* raw){
    if(captureResults&&xQueueReceive(captureResults,&p,0)==pdTRUE&&p){
     nativeReady.store(false);captureInFlight.store(false);
     auto data=std::move(p->data);delete p;painted=false;rendered=false;pending.clear();nextPlayback=0;
-    if(data.ok()&&!unlinkRequested.load()){const bool sent=runtime.submitNativeAudio(data.span());ddmail::wipe(data.span());voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
+    if(data.ok()&&!unlinkRequested.load()&&!captureCancelled.load()){const bool sent=runtime.submitNativeAudio(data.span());ddmail::wipe(data.span());voice(app,sent?Voice::WaitingNative:Voice::Unavailable);}
     else {if(data.ok())ddmail::wipe(data.span());voice(app,Voice::Unavailable);}
    }
    nativeReady.store(captureTask&&!captureInFlight.load()&&runtime.isLinked()&&!runtime.waitingVoice()&&app.registry().get<wisp::hal::AudioIn>("audio_in.main")&&app.registry().get<wisp::hal::AudioOut>("audio_out.main"));

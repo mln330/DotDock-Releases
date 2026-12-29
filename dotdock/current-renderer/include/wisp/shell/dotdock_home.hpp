@@ -10,6 +10,7 @@
 #include "wisp/shell/dotdock.hpp"
 #include "wisp/shell/dotdock_scene.hpp"
 #include "wisp/shell/dotdock_usage_glance.hpp"
+#include "wisp/shell/native_talk_control.hpp"
 namespace wisp::shell {
 // UI-thread owned appliance shell. Identity is presentation, never account authority.
 class DotDockHome {
@@ -51,9 +52,9 @@ public:
     void set_durable_site_selector(std::function<bool(std::string)> request);
     void set_durable_site_save_result(bool ok);
     enum class DurableVoiceUi { Idle, Connecting, WaitingPhone, Unavailable, TimedOut, WaitingNative };
-    enum class NativeAudioGesture { Press, Release, Cancel };
+    using NativeAudioGesture=NativeTalkControl::Gesture;
     void set_native_audio_gesture(std::function<bool(NativeAudioGesture)> fn);
-    void cancel_native_audio_hold();
+    void cancel_native_audio_recording();
     void set_durable_voice_state(DurableVoiceUi state);
     bool mirror_talk_available() const;
     bool pairing_qa_update(unsigned generation,PairUi state,std::string_view public_payload={});
@@ -95,7 +96,7 @@ public:
 private:
     enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp };
     static void clicked(lv_event_t* event);
-    static void native_audio_event(lv_event_t* event);
+    void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);
     void action(unsigned id);
     void render();
@@ -137,8 +138,7 @@ private:
     void cancel_pairing_qa();
     std::function<void(PairAction,unsigned)> pairing_action_;
     std::function<bool(NativeAudioGesture)> native_audio_gesture_;
-    bool native_audio_held_=false;
-    lv_obj_t* native_audio_label_=nullptr;
+    NativeTalkControl native_talk_;
     bool durable_pairing_=false,durable_device_link_=false,has_linked_public_view_=false;
     DurableVoiceUi durable_voice_ui_=DurableVoiceUi::Idle;
     uint64_t durable_voice_until_=0;
