@@ -58,3 +58,26 @@ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM protected_dashboard_view').ge
 env.DD_HARDWARE_ATTESTATION_DIGEST=rnd(32);assert.equal((await post('/durable/device/read',read())).status,403);
 assert((await parse(await mcp('revoke_protected_work_feed',{box}))).revoked);assert.equal((await post('/durable/device/read',read())).status,403);
 console.log('PASS full isolated gateway entry: locked/bootstrap/active, pairing, separate consent and hardware gates, encrypted native status, no browser dashboard/mirror/phone audio or synthetic routes, revoke cleanup. Platform identity simulated, no live user data.');
+// Default mode is the existing worker, never paid API. Invalid explicit API
+// configuration fails closed; only a separately scoped host config exposes
+// transcription. Unknown event, wrong owner, and external worker routes deny
+// before provider invocation.
+const testWorkerKeyPair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+env.DD_WORKER_ID=rnd(16);env.DD_WORKER_KEY=rnd(32);env.DD_WORKER_RECIPIENT=Buffer.from(await crypto.subtle.exportKey('raw',testWorkerKeyPair.publicKey)).toString('hex');env.DD_EVENT_WRAP=rnd(32);
+let paidCalls=0;const savedFetch=globalThis.fetch;globalThis.fetch=async()=>{paidCalls++;throw Error('mock should not be invoked')};
+try{
+ assert.equal((await parse(await mcp('get_device_link_status'))).speech_provider,'worker');assert(!(await tools()).includes('claim_paired_voice_transcript'));
+ env.DD_SPEECH_PROVIDER='openai';
+ assert.equal((await parse(await mcp('get_device_link_status'))).speech_provider,'disabled');assert(!(await tools()).includes('publish_paired_voice_reply'));
+ const sitePair=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+ Object.assign(env,{DD_SITE_AUDIO_ID:rnd(16),DD_SITE_AUDIO_KEY:rnd(32),DD_SITE_AUDIO_RECIPIENT:Buffer.from(await crypto.subtle.exportKey('raw',sitePair.publicKey)).toString('hex'),DD_SITE_AUDIO_PRIVATE_JWK:JSON.stringify(await crypto.subtle.exportKey('jwk',sitePair.privateKey)),DD_OPENAI_SPEECH_CONSENT_DIGEST:rnd(32),DD_OPENAI_DAILY_CALL_LIMIT:'2',OPENAI_API_KEY:'synthetic-placeholder-not-live-key'});
+ assert.equal((await parse(await mcp('get_device_link_status'))).speech_provider,'openai');assert((await tools()).includes('claim_paired_voice_transcript'));
+ const args={box,request_id:rnd(16),public_only:true};
+ assert.equal((await mcp('claim_paired_voice_transcript',args,'other')).status,403);
+ assert.equal((await mcp('claim_paired_voice_transcript',args)).status,403);
+ assert.equal((await post('/durable/worker/claim',{request_id:args.request_id,ts:Date.now(),nonce:rnd(16),proof:rnd(32)})).status,403);
+ env.DD_OPENAI_SPEECH_CONSENT_DIGEST=env.DD_WORK_CONSENT_DIGEST;
+ assert.equal((await parse(await mcp('get_device_link_status'))).speech_provider,'disabled');
+ env.DD_SPEECH_PROVIDER='worker';assert.equal((await parse(await mcp('get_device_link_status'))).speech_provider,'worker');assert.equal(paidCalls,0);
+ console.log('PASS actual gateway default/explicit provider switch, missing/duplicate consent deny, exact owner/event and external provider routes blocked, no API invocation')
+}finally{globalThis.fetch=savedFetch}

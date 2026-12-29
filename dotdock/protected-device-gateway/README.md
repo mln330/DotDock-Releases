@@ -22,3 +22,7 @@ work rows, 1 completed row, and 1 report; no account actions are added.
 
 These are isolated synthetic fixture-tested source interfaces, not a
 deployment or permission to read any person's account.
+
+### Optional API-credit speech
+
+The external speech worker remains the default. See [OpenAI speech provider](OPENAI-SPEECH.md) for the explicitly enabled Site-only ASR/TTS option, account/billing authorization, event-handler change, current runtime constraints, and validation/rollback checklist. No API calls occur in the default mode.
