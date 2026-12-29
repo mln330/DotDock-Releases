@@ -40,7 +40,7 @@ if((Get-FileHash -LiteralPath $app.FullName -Algorithm SHA256).Hash.ToLowerInvar
 # signed owner-specific bootstrap must never be published in the public feed.
 [byte[]]$image=[IO.File]::ReadAllBytes($app.FullName)
 $ascii=[Text.Encoding]::ASCII.GetString($image)
-if($ascii -match '[a-z0-9-]+\.chatgpt\.site' -or $ascii.Contains('-----BEGIN PRIVATE KEY-----') -or $ascii.Contains('-----BEGIN RSA PRIVATE KEY-----')){throw 'Possible owner-specific origin or private material in image'}
+if($ascii -match '[a-z0-9-]+\.chatgpt\.site' -or $ascii -match '-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/=\r\n]{64,}'){throw 'Possible owner-specific origin or private material in image'}
 [byte[]]$raw=$null
 $rsa=$null
 $verify=$null
