@@ -698,7 +698,7 @@ void DotDockHome::action(unsigned id) {
     if(id==318&&page_==Page::SiteHelp&&site_selector_&&!durable_device_link_){page_=Page::SiteEntry;shown_key_.clear();refresh();return;}
     if(id==316&&page_==Page::SiteHelp){page_=Page::Details;shown_key_.clear();refresh();return;}
     if(id==315&&page_==Page::SiteEntry&&site_selector_){
-        if(!pairing_qa_origin(site_draft_)||site_draft_.find("dotdock-device-link-commissioning")!=std::string::npos||site_draft_.find("dotdock-display-test-lab")!=std::string::npos){site_error_="Enter a complete https://…chatgpt.site origin only.";shown_key_.clear();refresh();return;}
+        if(!pairing_qa_origin(site_draft_)||site_draft_.find("dotdock-device-link-commissioning")!=std::string::npos||site_draft_.find("dotdock-display-test-lab")!=std::string::npos){site_error_="Use https://…chatgpt.site only.";shown_key_.clear();refresh();return;}
         site_error_.clear();page_=Page::SiteReview;shown_key_.clear();refresh();return;
     }
     if(id==316&&page_==Page::SiteEntry){site_draft_.clear();site_error_.clear();page_=Page::Details;shown_key_.clear();refresh();return;}
@@ -1965,14 +1965,34 @@ void DotDockHome::render() {
     }
     if(page_==Page::SiteEntry){
         label(content_,16,8,w-32,"New account Site",24);
-        label(content_,16,44,w-32,site_error_.empty()?"Use the exact HTTPS address provided by your own Dot.":site_error_,16,site_error_.empty()?muted:orange);
-        auto* input=lv_textarea_create(content_);lv_obj_set_pos(input,16,92);lv_obj_set_size(input,w-32,43);
+        label(content_,16,42,w-32,site_error_.empty()?"Enter your Dot's exact HTTPS Site.":site_error_,16,site_error_.empty()?muted:orange);
+        auto* input=lv_textarea_create(content_);lv_obj_set_align(input,LV_ALIGN_TOP_LEFT);lv_obj_set_pos(input,16,70);lv_obj_set_size(input,w-32,44);
         lv_textarea_set_one_line(input,true);lv_textarea_set_max_length(input,160);
         lv_textarea_set_accepted_chars(input,"abcdefghijklmnopqrstuvwxyz0123456789-.:/");
         lv_textarea_set_text(input,site_draft_.c_str());
+        lv_textarea_set_cursor_pos(input,LV_TEXTAREA_CURSOR_LAST);
         lv_obj_add_event_cb(input,&DotDockHome::site_text_changed,LV_EVENT_VALUE_CHANGED,this);
-        auto* kb=lv_keyboard_create(content_);lv_obj_set_pos(kb,4,140);lv_obj_set_size(kb,w-8,160);
-        lv_keyboard_set_mode(kb,LV_KEYBOARD_MODE_TEXT_LOWER);lv_keyboard_set_textarea(kb,input);
+        // LVGL keyboards default to BOTTOM_MID. All coordinates below are
+        // content-local, so anchor TOP_LEFT before positioning. Keep every
+        // valid URL character visible in one dedicated mode; never mutate
+        // the system/Wi-Fi lower-case keyboard or add a close/submit key.
+        static const char* const site_keys[]={
+            "1","2","3","4","5","6","7","8","9","0","\n",
+            "q","w","e","r","t","y","u","i","o","p","\n",
+            "a","s","d","f","g","h","j","k","l","\n",
+            "z","x","c","v","b","n","m","-",".","\n",
+            ":","/",LV_SYMBOL_LEFT,LV_SYMBOL_RIGHT,LV_SYMBOL_BACKSPACE,""};
+        static constexpr auto site_ctrl=[]{
+            std::array<lv_buttonmatrix_ctrl_t,43> controls{};
+            controls.fill(static_cast<lv_buttonmatrix_ctrl_t>(1|LV_BUTTONMATRIX_CTRL_CLICK_TRIG|LV_BUTTONMATRIX_CTRL_NO_REPEAT));
+            return controls;
+        }();
+        auto* kb=lv_keyboard_create(content_);lv_obj_set_align(kb,LV_ALIGN_TOP_LEFT);
+        lv_obj_set_pos(kb,4,120);lv_obj_set_size(kb,w-8,180);
+        lv_obj_set_style_pad_all(kb,4,LV_PART_MAIN);
+        lv_obj_set_style_pad_row(kb,3,LV_PART_MAIN);lv_obj_set_style_pad_column(kb,3,LV_PART_MAIN);
+        lv_keyboard_set_map(kb,LV_KEYBOARD_MODE_USER_1,site_keys,site_ctrl.data());
+        lv_keyboard_set_mode(kb,LV_KEYBOARD_MODE_USER_1);lv_keyboard_set_textarea(kb,input);
         const int bw=(w-40)/2;
         button(content_,16,308,bw,46,"Cancel",316,this,clicked);
         button(content_,24+bw,308,bw,46,"Review",315,this,clicked,teal);
