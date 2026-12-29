@@ -50,6 +50,12 @@ wisp_component(
     HOST_LIBS lvgl
 )
 
+# Only the physical native DotDock pointer uses a gesture-wide tap guard.
+# Generic Wisp and simulator retain their existing page-drag semantics.
+if(ESP_PLATFORM AND DOTDOCK_CURRENT_RENDERER AND DOTDOCK_APPLIANCE_DURABLE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE DOTDOCK_POINTER_DRAG_GUARD=1)
+endif()
+
 if(NOT ESP_PLATFORM)
     target_compile_definitions(wisp_ui PRIVATE WISP_UI_BUILTIN_CJK16)
 endif()

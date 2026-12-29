@@ -29,6 +29,9 @@ static_assert(LV_COLOR_DEPTH == 16, "wisp_ui requires LV_COLOR_DEPTH == 16 (RGB5
 #include "wisp/os/queue.hpp"
 #include "wisp/ui/align.hpp"
 #include "wisp/ui/drag.hpp"
+#ifdef DOTDOCK_POINTER_DRAG_GUARD
+#include "wisp/ui/touch_drag_guard.hpp"
+#endif
 #include "wisp/ui/font_image.hpp"
 #include "wisp/ui/overlay.hpp"
 #include "wisp/ui/theme.hpp"
@@ -126,6 +129,9 @@ struct UiRuntime::Impl {
     bool has_lost = false;
     lv_area_t lost{};
     uint32_t flush_errors = 0;
+#ifdef DOTDOCK_POINTER_DRAG_GUARD
+    TouchDragGuard touch_guard;
+#endif
 #ifdef DOTDOCK_PHYSICAL_PERF_TEST
     bool physical_pressed=false,physical_pending=false,physical_last_flush=false;
     uint64_t physical_down=0,physical_release=0,physical_action=0,physical_sample_down=0,physical_sample_release=0;
@@ -496,6 +502,9 @@ void UiRuntime::Impl::indev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
         if(impl->physical_pressed){impl->physical_pressed=false;impl->physical_release=os::now_us();}
 #endif
     }
+#ifdef DOTDOCK_POINTER_DRAG_GUARD
+    impl->touch_guard.sample(indev, *data, static_cast<bool>(points));
+#endif
 }
 
 UiRuntime::UiRuntime(std::shared_ptr<hal::Display> display, std::shared_ptr<hal::Touch> touch,
@@ -654,9 +663,14 @@ Result<void> UiRuntime::start() {
         lv_indev_set_read_cb(impl_->lv_indev, &Impl::indev_read_cb);
         // The same slop as the shell's page drags (wisp/ui/drag.hpp), in
         // place of LVGL's fixed LV_INDEV_DEF_SCROLL_LIMIT.
+#ifdef DOTDOCK_POINTER_DRAG_GUARD
+        impl_->touch_guard.install(impl_->lv_indev);
+        lv_indev_set_scroll_limit(impl_->lv_indev, TouchDragGuard::slop_px);
+#else
         const hal::ScreenShape screen{.width = impl_->width, .height = impl_->height};
         lv_indev_set_scroll_limit(impl_->lv_indev, static_cast<uint8_t>(std::clamp<int32_t>(
                                                        drag_slop_px(screen), 1, UINT8_MAX)));
+#endif
     }
 
     impl_->running.store(true, std::memory_order_release);
