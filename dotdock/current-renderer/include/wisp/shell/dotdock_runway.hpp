@@ -67,9 +67,18 @@ private:
 
 // Idle only before the existing display-off deadline; never extend it.
 constexpr uint32_t idle_card_delay_ms(int timeout_s){
-    return timeout_s<=0?30000U:std::min<uint32_t>(30000U,static_cast<uint32_t>(timeout_s)*500U);
+    return timeout_s<=0?12000U:std::min<uint32_t>(12000U,static_cast<uint32_t>(timeout_s)*250U);
 }
-// Complete counts can assert all-clear. Missing categories cannot.
+// Keep a legible three-card cycle for the shortest timeout; add the
+// aggregate active-work card when the display remains on for longer.
+constexpr unsigned idle_card_count(int timeout_s){return timeout_s>0&&timeout_s<30?3U:4U;}
+// Budget a full cycle before screen-off, preserving the standby deadline.
+constexpr uint32_t idle_card_period_ms(int timeout_s){
+    return timeout_s<=0?8000U:std::min<uint32_t>(8000U,
+        (static_cast<uint32_t>(timeout_s)*1000U-idle_card_delay_ms(timeout_s))/idle_card_count(timeout_s)-250U);
+}
+// Bounded listed counts are not an account-wide all-clear. Missing categories cannot
+// contribute to the count.
 struct QuietSignal {
     unsigned count=0;
     unsigned categories=0;

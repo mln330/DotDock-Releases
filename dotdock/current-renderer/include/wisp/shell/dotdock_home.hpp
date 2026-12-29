@@ -25,7 +25,7 @@ public:
     void set_wifi_setup(std::function<void()> open, std::function<bool()> connected);
     // UI-owned read of the settings cache; write queues one validated local
     // setting on the existing storage worker. No account/network authority.
-    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=0; };
+    struct DisplayPreferences { int brightness=200, timeout_s=60, text_size=0, idle_cards=1; };
     enum class DisplayPreference { Brightness, Timeout, TextSize, IdleCards };
     void set_display_preferences(std::function<DisplayPreferences()> read,
                                  std::function<bool(DisplayPreference,int,std::function<void(bool)>)> write,
@@ -157,6 +157,8 @@ private:
     lv_obj_t* idle_value_=nullptr;
     lv_obj_t* idle_detail_=nullptr;
     lv_obj_t* idle_indicator_=nullptr;
+    lv_obj_t* idle_meter_=nullptr;
+    lv_obj_t* idle_meter_fill_=nullptr;
     uint64_t idle_started_=0,idle_dismissed_=0;
     bool idle_suspended_=false;
     std::string idle_key_;
@@ -251,6 +253,8 @@ private:
     std::vector<CompletedEntry> completed_items_;
     bool completed_available_=false,completed_demo_=false;
     lv_obj_t* activity_list_=nullptr;
+    lv_obj_t* settings_list_=nullptr;
+    int settings_restore_y_=0;
     Page activity_rendered_page_=Page::Home;
     int activity_restore_y_=0,activity_return_y_=0;
     bool activity_return_pending_=false;

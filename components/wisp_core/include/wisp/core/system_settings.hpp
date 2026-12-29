@@ -89,7 +89,7 @@ struct SystemSettingsValues {
     int agent_max_steps;
     int agent_turn_min;
     int dotdock_text_size=0;
-    int dotdock_idle=0; // Opt-in private-detail-free idle cards.
+    int dotdock_idle=1; // Private-detail-free screensaver, on unless explicitly disabled.
 };
 
 // {"brightness", "volume", "screen_off_s", "language", "utc_offset_min",

@@ -27,6 +27,11 @@ int main(){
  r.observe("Work/Codex weekly",99,86400,0,0);r.observe("Work/Codex weekly",98,86400-7200,2*h,0);r.observe("Work/Codex weekly",97,86400-14400,4*h,0);assert(r.projection(97,4*h).state==E::ThroughReset);
  r.clear();for(unsigned i=0;i<28;++i)r.observe("Work/Codex weekly",100-i,week-i*3600,i*h,0);assert(r.size()==25&&r.point(0).percent==97&&r.point(24).percent==73);
  assert(!QuietSignal{}.available()&&!QuietSignal{}.complete());assert((QuietSignal{0,3}.complete()));assert((QuietSignal{5,2}.available()&&!QuietSignal{5,2}.complete()));
- assert(wisp::shell::dotdock::idle_card_delay_ms(15)<15000&&wisp::shell::dotdock::idle_card_delay_ms(0)==30000);
+ for(int timeout:{15,30,60,120,300,900,3600}){
+   const auto delay=wisp::shell::dotdock::idle_card_delay_ms(timeout);
+   const auto period=wisp::shell::dotdock::idle_card_period_ms(timeout);
+   assert(delay+period*wisp::shell::dotdock::idle_card_count(timeout)<static_cast<unsigned>(timeout)*1000);
+ }
+ assert(wisp::shell::dotdock::idle_card_delay_ms(15)<15000&&wisp::shell::dotdock::idle_card_delay_ms(0)==12000);
  std::cout<<"PASS runway source validation, duplicate/restored sample, genuine decreasing trend, stale and reset, no-change, exhaustion, bound, and idle timing\n";
 }

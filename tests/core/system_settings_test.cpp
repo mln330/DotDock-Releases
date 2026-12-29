@@ -40,7 +40,7 @@ TEST(SystemSettings, Defaults) {
     auto v = fx.settings.get();
     EXPECT_EQ(v.brightness, 200);
     EXPECT_EQ(v.dotdock_text_size, 0);
-    EXPECT_EQ(v.dotdock_idle,0);
+    EXPECT_EQ(v.dotdock_idle,1);
     EXPECT_EQ(v.volume, 60);
     EXPECT_EQ(v.screen_off_s, 60);
     EXPECT_EQ(v.language, "zh");
@@ -76,8 +76,10 @@ TEST(SystemSettings, DotDockDisplayPreferencesSurviveReopen) {
     EXPECT_EQ(reloaded.get().brightness,128);
     ASSERT_TRUE(Settings(store,"display").set("dd_text_size",wisp::Value(99)));
     EXPECT_EQ(reloaded.get().dotdock_text_size,0);
+    ASSERT_TRUE(reloaded.set({{"dotdock_idle",0}}));
+    {JsonFileSettingsBackend reopened(file);SystemSettings persisted(reopened,{});EXPECT_EQ(persisted.get().dotdock_idle,0);}
     ASSERT_TRUE(Settings(store,"display").set("dd_idle",wisp::Value(99)));
-    EXPECT_EQ(reloaded.get().dotdock_idle,0);
+    EXPECT_EQ(reloaded.get().dotdock_idle,1);
 }
 
 // The time servers, stored as sys/ntp: one or two host names or IPv4

@@ -1014,7 +1014,7 @@ void DotDockHome::render_work_summary(int w) {
     const auto quiet=quiet_signal();
     const bool alert=quiet.available()&&quiet.count>0;
     auto* blocked=button(content_,14,226,w-28,60,"",602,this,clicked,alert?0x3A3028:surface);
-    label(blocked,14,6,w-95,"Quiet signal",20,alert?orange:teal);
+    label(blocked,14,6,w-95,"Needs you",20,alert?orange:teal);
     std::string sub=quiet_caption(false);
     data_label(blocked,14,32,w-96,sub,compact_body_font_px(),muted);
     label(blocked,w-56,20,28,">",24,alert?orange:teal,true);
@@ -1412,6 +1412,7 @@ void DotDockHome::idle_clicked(lv_event_t* event){
 void DotDockHome::close_idle_cards(){
     if(idle_overlay_)lv_obj_delete(idle_overlay_);
     idle_overlay_=idle_title_=idle_value_=idle_detail_=idle_indicator_=nullptr;
+    idle_meter_=idle_meter_fill_=nullptr;
     idle_started_=0;idle_key_.clear();
 }
 void DotDockHome::set_idle_standby(bool suspended){
@@ -1439,17 +1440,25 @@ void DotDockHome::refresh_idle_cards(uint64_t now){
         lv_obj_add_flag(idle_overlay_,LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_remove_flag(idle_overlay_,LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_add_event_cb(idle_overlay_,idle_clicked,LV_EVENT_CLICKED,this);
-        idle_title_=label(idle_overlay_,16,h/4,width_-32,"",20,muted,true);
-        idle_value_=label(idle_overlay_,14,h/4+55,width_-28,"",48,teal,true);
-        idle_detail_=label(idle_overlay_,16,h/4+124,width_-32,"",16,muted,true);
-        idle_indicator_=label(idle_overlay_,14,h-72,width_-28,"",16,muted,true);
-        label(idle_overlay_,16,h-40,width_-32,"Tap anywhere to return",16,teal,true);
+        label(idle_overlay_,16,28,width_-32,"DOTDOCK  /  GLANCE",16,muted,true);
+        const int top=h/5;
+        auto* panel=box(idle_overlay_,16,top,width_-32,h*3/5,surface,28);
+        box(panel,(width_-32)/2-25,18,50,4,teal,2);
+        idle_title_=label(panel,12,42,width_-56,"",20,muted,true);
+        idle_value_=label(panel,12,88,width_-56,"",48,teal,true);
+        idle_detail_=label(panel,14,158,width_-60,"",16,muted,true);
+        idle_meter_=box(panel,26,h*3/5-42,width_-84,7,line,3);
+        idle_meter_fill_=box(idle_meter_,0,0,1,7,teal,3);
+        idle_indicator_=label(idle_overlay_,14,h-73,width_-28,"",16,muted,true);
+        label(idle_overlay_,16,h-39,width_-32,"Tap anywhere to return",16,teal,true);
         idle_started_=now;idle_key_.clear();
     }
-    // A short timeout can show only one or two cards; never fake activity,
+    // A finite timeout still ends the rotation; never fake activity,
     // alter brightness, extend standby, or call any network action.
-    const auto index=unsigned((now-idle_started_)/8000)%3;
+    const auto card_count=dotdock::idle_card_count(display_preferences_.timeout_s);
+    const auto index=unsigned((now-idle_started_)/dotdock::idle_card_period_ms(display_preferences_.timeout_s))%card_count;
     std::string title,value,detail;
+    int allowance=-1; bool urgent=false;
     if(index==0){title="YOUR DESK";
         detail=wifi_ready_?(durable_device_link_?"Dot linked":"Wi-Fi connected"):"Offline";
         if(host_clock_&&clock_)value=lv_label_get_text(clock_);
@@ -1458,23 +1467,36 @@ void DotDockHome::refresh_idle_cards(uint64_t now){
             char t[16];std::snprintf(t,sizeof(t),"%02llu:%02llu",static_cast<unsigned long long>(mins/60),static_cast<unsigned long long>(mins%60));
             value=t;detail="UTC · "+detail;
         }else value="Ready";
-    }else if(index==1){const auto q=quiet_signal();title="QUIET SIGNAL";
+    }else if(index==1){const auto q=quiet_signal();title="NEEDS YOU";urgent=q.available()&&q.count>0;
         value=q.available()?std::to_string(q.count):"—";
         detail=q.available()?(q.complete()?"Listed urgent items":"Listed items · partial feed"):"Waiting for synced attention";
-    }else{title="WORK/CODEX WEEKLY";
+    }else if(index==2){title="WORK/CODEX WEEKLY";
         const bool fresh=durable_device_link_&&status_linked_&&wifi_ready_&&status_until_&&now<status_until_&&usage_.label()=="Work/Codex weekly"&&usage_.reset_after_seconds()<=dotdock::AllowanceRunway::window_s&&usage_.state(now)==dotdock::UsageGlance::State::Fresh;
         value=fresh?std::to_string(usage_.percent())+"%":"—";
+        allowance=fresh?int(usage_.percent()):-1;
         detail=fresh?"Remaining · resets in "+usage_.reset_label(now):"Waiting for fresh usage reading";
+    }else{
+        title="ACTIVE WORK";
+        const bool fresh=durable_device_link_&&status_linked_&&wifi_ready_&&status_until_&&now<status_until_&&work_visible()&&!work_demo_;
+        value=fresh?std::to_string(work_count(false)):"—";
+        detail=fresh?"Listed active work · "+std::to_string(work_count(true))+" listed blocker(s)":"Waiting for synced work";
     }
     const auto key=std::to_string(index)+":"+title+":"+value+":"+detail;
     if(key==idle_key_)return;
     idle_key_=key;
     lv_label_set_text(idle_title_,title.c_str());lv_label_set_text(idle_value_,value.c_str());
-    lv_label_set_text(idle_detail_,detail.c_str());lv_label_set_text(idle_indicator_,(std::to_string(index+1)+" / 3").c_str());
+    lv_label_set_text(idle_detail_,detail.c_str());
+    lv_obj_set_style_text_color(idle_value_,aurora::rgb(urgent?orange:teal),0);
+    if(allowance>=0){
+        lv_obj_remove_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);
+        if(allowance>0){lv_obj_remove_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);lv_obj_set_width(idle_meter_fill_,(width_-84)*allowance/100);}
+        else lv_obj_add_flag(idle_meter_fill_,LV_OBJ_FLAG_HIDDEN);
+    }else lv_obj_add_flag(idle_meter_,LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(idle_indicator_,(std::to_string(index+1)+" / "+std::to_string(card_count)+"  •  Rotating display").c_str());
 }
 void DotDockHome::render_needs_you(int w){
  const auto signal=quiet_signal();
- label(content_,16,9,w-32,"Quiet signal",24);
+ label(content_,16,9,w-32,"Needs you",24);
  label(content_,16,44,w-32,quiet_caption(false),16,muted);
  if(!signal.available()||!signal.count){auto* card=box(content_,16,85,w-32,124,surface);
     label(card,14,12,w-60,signal.available()?"No listed urgent items":"Not synced",20);
@@ -1633,13 +1655,13 @@ void DotDockHome::render_display_preferences(int w){
     if(page_==Page::DisplaySettings){
         heading("Display controls","Brightness, timeout, text and idle");
         label(content_,20,83,w-40,"Brightness",20);
-        control(16,116,62,44,"-",824,false,writable&&display_preferences_.brightness>10);
-        control(w-78,116,62,44,"+",825,false,writable&&display_preferences_.brightness<255);
+        control(16,112,62,48,"-",824,false,writable&&display_preferences_.brightness>10);
+        control(w-78,112,62,48,"+",825,false,writable&&display_preferences_.brightness<255);
         label(content_,82,122,w-164,std::to_string((display_preferences_.brightness*100+127)/255)+"%",24,teal,true);
-        control(16,168,w-32,44,"Screen timeout: "+timeout_text(display_preferences_.timeout_s),821);
-        control(16,220,w-32,44,std::string("Reading text size: ")+kTextSizes[display_preferences_.text_size],822);
-        control(16,272,w-32,44,display_preferences_.idle_cards?"Idle cards: On (tap to turn off)":"Idle cards: Off (tap to turn on)",826,false,writable);
-        label(content_,20,327,w-40,save_status,16,busy?muted:teal);
+        control(16,168,w-32,48,"Screen timeout: "+timeout_text(display_preferences_.timeout_s),821);
+        control(16,224,w-32,48,std::string("Reading text size: ")+kTextSizes[display_preferences_.text_size],822);
+        control(16,280,w-32,48,display_preferences_.idle_cards?"Screensaver: On (tap to turn off)":"Screensaver: Off (tap to turn on)",826,false,writable);
+        label(content_,20,334,w-40,save_status,16,busy?muted:teal);
         return;
     }
     if(page_==Page::ScreenTimeout){
@@ -1747,6 +1769,8 @@ void DotDockHome::render() {
     activity_restore_y_=activity_return_pending_?activity_return_y_:0;activity_return_pending_=false;
     if(activity_list_&&activity_rendered_page_==page_&&((page_==Page::Work&&work_visible())||(page_==Page::Completed&&completed_visible())))activity_restore_y_=lv_obj_get_scroll_y(activity_list_);
     activity_list_=nullptr;
+    settings_restore_y_=settings_list_&&page_==Page::Settings?lv_obj_get_scroll_y(settings_list_):0;
+    settings_list_=nullptr;
     item_restore_y_=0;
     if(item_body_&&page_==Page::ItemDetail&&detail_id_==item_rendered_id_&&detail_title_==item_rendered_title_)item_restore_y_=lv_obj_get_scroll_y(item_body_);
     item_body_=nullptr;
@@ -1989,17 +2013,31 @@ void DotDockHome::render() {
         }
         label(content_, 20, 266, w - 40, "Private details stay off the idle screen.", 16, teal);
     } else if (page_ == Page::Settings) {
-        title("Settings",build_version_.empty()?"Simple choices. Private by default.":"Build "+build_version_);
+        title("Settings",build_version_.empty()?"Simple choices. Private by default.":"Build "+build_version_+(read_software_update_?"  ·  Swipe for more":""));
         const bool has_display=bool(read_display_preferences_);
         if(read_software_update_){
-            int pos=76;
-            auto item=[&](const std::string& title,unsigned id){button(content_,16,pos,w-32,44,title,id,this,clicked);pos+=47;};
+            auto* list=box(content_,16,78,w-32,268,bg,0);
+            settings_list_=list;
+            lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_remove_flag(list,LV_OBJ_FLAG_SCROLL_MOMENTUM);
+            lv_obj_remove_flag(list,LV_OBJ_FLAG_SCROLL_ELASTIC);
+            lv_obj_set_scroll_dir(list,LV_DIR_VER);
+            lv_obj_set_scrollbar_mode(list,LV_SCROLLBAR_MODE_ON);
+            lv_obj_set_style_width(list,3,LV_PART_SCROLLBAR);
+            lv_obj_set_style_bg_color(list,aurora::rgb(teal),LV_PART_SCROLLBAR);
+            lv_obj_set_style_bg_opa(list,LV_OPA_COVER,LV_PART_SCROLLBAR);
+            int pos=0;
+            auto item=[&](const std::string& title,unsigned id){
+                button(list,0,pos,w-40,50,title,id,this,clicked);pos+=60;
+            };
             item(aurora::light?"Theme: Light (tap to switch)":"Theme: Dark (tap to switch)",304);
             item("Display name: "+name_,302);
             if(has_display)item("Display controls",820);
             if(open_wifi_)item(wifi_ready_?"Wi-Fi: Connected":"Set up Wi-Fi",305);
             item("Connection details",303);
             item("Software update",860);
+            lv_obj_update_layout(list);
+            if(settings_restore_y_>0)lv_obj_scroll_to_y(list,settings_restore_y_,LV_ANIM_OFF);
             return;
         }
 

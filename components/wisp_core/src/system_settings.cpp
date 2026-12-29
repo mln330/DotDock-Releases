@@ -39,7 +39,7 @@ const KeySpec kBrightness{"brightness", "display", "brightness", Value(200),
                           [](const Value& v) { return int_in(v, 10, 255); }};
 const KeySpec kDotDockTextSize{"dotdock_text_size", "display", "dd_text_size", Value(0),
                                [](const Value& v) { return int_in(v, 0, 2); }};
-const KeySpec kDotDockIdle{"dotdock_idle", "display", "dd_idle", Value(0),
+const KeySpec kDotDockIdle{"dotdock_idle", "display", "dd_idle", Value(1),
                            [](const Value& v) { return int_in(v, 0, 1); }};
 const KeySpec kVolume{"volume", "audio", "volume", Value(60),
                       [](const Value& v) { return int_in(v, 0, 100); }};
