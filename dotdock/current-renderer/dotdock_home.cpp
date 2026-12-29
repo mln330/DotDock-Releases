@@ -1,4 +1,5 @@
 #include "wisp/shell/dotdock_home.hpp"
+#include "wisp/shell/dotdock_public_app.hpp"
 #ifdef DOTDOCK_PHYSICAL_PERF_TEST
 #include "wisp/ui/ui_runtime.hpp"
 #endif
@@ -234,7 +235,49 @@ void DotDockHome::set_identity(std::string name, uint32_t accent) {
     shown_key_.clear();
     if (root_) render();
 }
+uint64_t DotDockHome::app_now() const {
+    return apps_clock_?apps_clock_+os::now_ms()-apps_clock_mono_:0;
+}
+void DotDockHome::clear_app_reply(){
+    for(volatile char& c:pending_app_.spec)c=0;
+    pending_app_={};app_offer_until_=0;opened_app_=-1;
+}
+void DotDockHome::clear_saved_apps(){
+    clear_app_reply();for(auto& a:saved_apps_){for(volatile char& c:a.spec)c=0;a={};}
+    apps_linked_=false;apps_busy_=false;apps_note_.clear();apps_clock_=0;
+    if(page_==Page::Generated){generated_.detach();generated_=dotdock::SceneView{};page_=Page::Apps;}
+}
+void DotDockHome::set_apps_manager(AppsRequest request){apps_request_=std::move(request);}
+void DotDockHome::set_apps_state(unsigned hidden,SavedApps apps,unsigned generation,bool linked,uint64_t clock,std::string note){
+    if(apps_generation_!=generation)clear_saved_apps();
+    apps_generation_=generation;apps_hidden_=hidden&15;apps_busy_=false;
+    apps_linked_=linked&&durable_device_link_&&unlink_ui_==UnlinkUi::None;
+    if(apps_linked_)saved_apps_=std::move(apps);else clear_saved_apps();
+    apps_clock_=clock;apps_clock_mono_=os::now_ms();apps_note_=std::move(note);
+    if(opened_app_>=0&&saved_apps_[opened_app_].spec.empty()){generated_.detach();generated_=dotdock::SceneView{};}
+    shown_key_.clear();if(root_)refresh();
+}
+Result<void> DotDockHome::show_public_view(std::string_view spec,uint64_t issued,unsigned ttl_ms){
+    if(!dotdock::public_snapshot(spec)||issued<1600000000000ULL||ttl_ms==0||ttl_ms>120000)
+        return show_view(spec);
+    auto result=show_view(spec);
+    if(result&&apps_linked_&&apps_request_){
+        pending_app_={generated_.title(),std::string(spec),issued};app_offer_until_=os::now_ms()+ttl_ms;
+        shown_key_.clear();if(root_)refresh();
+    }
+    return result;
+}
+void DotDockHome::app_change(AppsAction a,unsigned index,SavedApp item){
+    if(apps_busy_)return;
+    if(!apps_request_){
+        if(a==AppsAction::Hide){apps_hidden_=index&15;apps_note_="Device storage unavailable; this session only.";}
+        return;
+    }
+    if(!apps_request_(a,index,apps_generation_,std::move(item)))apps_note_="Could not save. Try again.";
+    else {apps_busy_=true;apps_note_="Saving…";}
+}
 Result<void> DotDockHome::show_view(std::string_view spec) {
+    clear_app_reply();
     if(unlink_ui_!=UnlinkUi::None)return Result<void>::err(ErrorCode::Unsupported,"Account unlink in progress");
 #if !defined(DOTDOCK_SYNTHETIC_DEMO) && !defined(DOTDOCK_HEADLESS_VIEW_BENCH) && !defined(DOTDOCK_PHYSICAL_USB_BENCH) && !defined(DOTDOCK_APPLIANCE_DURABLE)
     (void)spec;
@@ -368,7 +411,7 @@ void DotDockHome::set_durable_voice_state(DurableVoiceUi state){
 void DotDockHome::set_durable_device_link(bool active){
     if(active&&unlink_ui_!=UnlinkUi::None)return;
     if(durable_device_link_==active)return;
-    durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();}
+    durable_device_link_=active;if(!active){has_linked_public_view_=false;cancel_native_audio_recording();clear_saved_apps();}
     if(ptt_badge_){lv_label_set_text(ptt_badge_,active?"Linked":"Offline");lv_obj_set_style_text_color(ptt_badge_,aurora::rgb(active?teal:muted),0);}shown_key_.clear();if(root_)refresh();
 }
 // Own the visual privacy boundary immediately after local confirmation,
@@ -377,7 +420,7 @@ void DotDockHome::set_durable_device_link(bool active){
     if(unlink_ui_==state)return;
     unlink_ui_=state;
     if(state==UnlinkUi::None){page_=Page::Details;shown_key_.clear();if(root_)refresh();return;}
-    page_=Page::UnlinkConfirm;durable_device_link_=false;has_linked_public_view_=false;
+    page_=Page::UnlinkConfirm;durable_device_link_=false;has_linked_public_view_=false;clear_saved_apps();
     cancel_native_audio_recording();durable_voice_ui_=DurableVoiceUi::Idle;durable_voice_until_=0;
     // Explicitly wipe account snapshot strings, then release models.
     const auto erase=[](std::string& s){for(volatile char& c:s)c=0;s.clear();};
@@ -563,6 +606,24 @@ void DotDockHome::action(unsigned id) {
         pairing_action_(PairAction::UnlinkConfirmed,pairing_generation_);return;
     }
     if(unlink_ui_!=UnlinkUi::None||site_saving_)return;
+    if(id==880&&page_==Page::Apps){page_=Page::ManageApps;apps_note_.clear();shown_key_.clear();refresh();return;}
+    if(id==881&&page_==Page::ManageApps){page_=Page::Apps;apps_note_.clear();shown_key_.clear();refresh();return;}
+    if(id>=882&&id<=885&&page_==Page::ManageApps){app_change(AppsAction::Hide,apps_hidden_^(1u<<(id-882)),{});shown_key_.clear();refresh();return;}
+    if(id>=886&&id<=888&&page_==Page::ManageApps&&apps_linked_&&!saved_apps_[id-886].title.empty()){app_change(AppsAction::Remove,id-886,{});shown_key_.clear();refresh();return;}
+    if(id>=890&&id<=892&&page_==Page::Apps&&apps_linked_&&!saved_apps_[id-890].title.empty()){
+        clear_app_reply();opened_app_=id-890;auto& a=saved_apps_[opened_app_];
+        if(app_now()&&app_now()>=a.issued&&app_now()-a.issued<86400000ULL&&!a.spec.empty()&&dotdock::public_snapshot(a.spec)&&generated_.load(a.spec)){}
+        else {generated_.detach();generated_=dotdock::SceneView{};}
+        page_=Page::Generated;shown_key_.clear();refresh();return;
+    }
+    if(id==893&&page_==Page::Generated&&apps_linked_&&!pending_app_.spec.empty()&&os::now_ms()<app_offer_until_){
+        int slot=-1;for(unsigned i=0;i<saved_apps_.size();++i)if(saved_apps_[i].title==pending_app_.title){slot=i;break;}
+        if(slot<0)for(unsigned i=0;i<saved_apps_.size();++i)if(saved_apps_[i].title.empty()){slot=i;break;}
+        if(slot<0)apps_note_="Apps full. Remove one first.";
+        else app_change(AppsAction::Save,static_cast<unsigned>(slot),pending_app_);
+        shown_key_.clear();refresh();return;
+    }
+    if(id==894&&page_==Page::Generated&&apps_linked_&&opened_app_>=0){app_change(AppsAction::Remove,static_cast<unsigned>(opened_app_),{});page_=Page::Apps;clear_app_reply();shown_key_.clear();refresh();return;}
     if(id==314&&(page_==Page::Details||page_==Page::Home)&&!durable_device_link_&&site_selector_){
         site_draft_="https://";site_error_.clear();
 #ifdef DOTDOCK_SETUP_GUIDE_URL
@@ -618,7 +679,7 @@ void DotDockHome::action(unsigned id) {
     if(id==309&&page_==Page::Pairing&&pairing_state_==PairUi::Active){pairing_state_=PairUi::Requesting;pairing_action_(PairAction::Sample,pairing_generation_);shown_key_.clear();refresh();return;}
     if(id==308&&page_==Page::Pairing){cancel_pairing_qa();page_=Page::Home;shown_key_.clear();refresh();return;}
     if (id >= 100 && id <= 103) {
-        cancel_native_audio_recording();
+        clear_app_reply();cancel_native_audio_recording();
         if(page_==Page::Pairing)cancel_pairing_qa();
         if(ptt_!=Ptt::Off&&ptt_!=Ptt::Idle)ptt_cancel();
         if(ptt_live_)clear_ptt_view();
@@ -644,6 +705,7 @@ void DotDockHome::action(unsigned id) {
     else if (id == 201)
         page_ = Page::Cost;
     else if (id == 203) {
+        clear_app_reply();
 #ifndef DOTDOCK_SYNTHETIC_DEMO
 #ifdef DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST
         if(durable_pairing_&&durable_device_link_){if(!has_linked_public_view_)return;}
@@ -703,6 +765,10 @@ void DotDockHome::refresh() {
     if(ptt_live_&&ptt_view_until_&&os::now_ms()>=ptt_view_until_){if(ptt_==Ptt::Idle)clear_ptt_view();else ptt_cancel();}
     if (!root_) return;
     const auto ms = os::now_ms();
+    if(app_offer_until_&&ms>=app_offer_until_){clear_app_reply();if(page_==Page::Generated){generated_.detach();generated_=dotdock::SceneView{};page_=Page::Apps;}shown_key_.clear();}
+    if(opened_app_>=0&&page_==Page::Generated&&!saved_apps_[opened_app_].spec.empty()&&app_now()&&app_now()>=saved_apps_[opened_app_].issued+86400000ULL){
+        generated_.detach();generated_=dotdock::SceneView{};saved_apps_[opened_app_].spec.clear();shown_key_.clear();
+    }
     if(read_display_preferences_&&(pending_display_until_||page_==Page::Settings||page_==Page::DisplaySettings||
        page_==Page::ScreenTimeout||page_==Page::TextSize))refresh_display_preferences(ms);
     if(page_==Page::SoftwareUpdate||page_==Page::Home)refresh_software_update(ms);
@@ -1278,6 +1344,42 @@ void DotDockHome::render_software_update(int w){
     auto* back=button(content_,16,313,w-32,44,"Back to settings",864,this,clicked);
     if(installing)lv_obj_add_state(back,LV_STATE_DISABLED);
 }
+void DotDockHome::render_apps(int w,bool manage){
+    label(content_,16,10,w-32,manage?"Manage apps":"Your apps",28);
+    label(content_,16,45,w-32,manage?"Hide or remove local shortcuts":"Save useful public replies here.",16,muted);
+    auto* list=box(content_,16,76,w-32,apps_note_.empty()?225:194,bg,0);lv_obj_add_flag(list,LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(list,LV_DIR_VER);lv_obj_set_scrollbar_mode(list,LV_SCROLLBAR_MODE_AUTO);
+    int y=2;const int lw=w-38;bool any=false;
+    for(unsigned i=0;i<saved_apps_.size();++i)if(apps_linked_&&!saved_apps_[i].title.empty()){
+        any=true;
+        auto* row=button(list,0,y,lw,62,"",manage?886+i:890+i,this,clicked);
+        data_label(row,12,7,lw-24,saved_apps_[i].title,20,text);
+        auto stamp=dotdock::utc_string(saved_apps_[i].issued/1000);
+        data_label(row,12,34,lw-24,manage?"Remove saved app":saved_apps_[i].spec.empty()?"Snapshot expired":"Saved "+stamp.substr(0,16)+"Z",16,muted);
+        if(apps_busy_)lv_obj_add_state(row,LV_STATE_DISABLED);
+        y+=70;
+    }
+    const char* names[]={"Print cost","Focus timer",
+#ifdef DOTDOCK_SYNTHETIC_DEMO
+        "Material planner / Generated",
+#else
+        "Explore sample display",
+#endif
+        "Daily reports"};
+    const unsigned ids[]={201,202,203,603};
+    for(unsigned i=0;i<4;++i){
+        const bool hidden=(apps_hidden_>>i)&1;
+        if(!manage&&hidden)continue;
+        any=true;
+        auto* row=button(list,0,y,lw,46,manage?(std::string(hidden?"Show ":"Hide ")+names[i]):names[i],manage?882+i:ids[i],this,clicked);
+        if(manage&&apps_busy_)lv_obj_add_state(row,LV_STATE_DISABLED);
+        y+=54;
+    }
+    if(!any)label(list,8,16,lw-16,"No apps yet. Ask Dot for a public dashboard, then save it here.",20,muted);
+    auto* control=button(content_,16,305,w-32,46,manage?"Back to Apps":"Manage apps",manage?881:880,this,clicked);
+    if(apps_busy_)lv_obj_add_state(control,LV_STATE_DISABLED);
+    if(!apps_note_.empty())label(content_,16,273,w-32,apps_note_,14,orange,true);
+}
 void DotDockHome::render() {
     timer_value_=timer_button_label_=nullptr;
     software_update_progress_=nullptr;
@@ -1299,7 +1401,7 @@ void DotDockHome::render() {
     const auto s = session_.state();
     const bool visible = session_.visible(now) != nullptr;
     const unsigned selected =
-        page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated ? 1
+        page_ == Page::Cost || page_ == Page::Timer || page_ == Page::Generated || page_==Page::ManageApps ? 1
         : page_ == Page::Details || page_==Page::Pairing || page_==Page::UnlinkConfirm || page_==Page::DisplaySettings || page_==Page::SoftwareUpdate ||
           page_==Page::ScreenTimeout || page_==Page::TextSize || page_==Page::SiteEntry || page_==Page::SiteReview || page_==Page::SiteHelp                 ? 3
         : page_ == Page::Work || page_ == Page::Completed || page_ == Page::Daily || page_ == Page::ReportDetail ? 0
@@ -1492,22 +1594,8 @@ void DotDockHome::render() {
 #else
         label(content_, 16, 318, w - 32, "Local apps are ready to use.", 16, muted, true);
 #endif
-    } else if (page_ == Page::Apps) {
-        title("Your workbench", "Useful little tools, right here.");
-        button(content_, 16, 94, w - 32, 64, "Print cost", 201, this, clicked);
-        button(content_, 16, 174, w - 32, 64, "Focus timer", 202, this, clicked);
-#ifdef DOTDOCK_SYNTHETIC_DEMO
-        button(content_, 16, 247, w - 32, 57, "Material planner / Generated", 203, this, clicked);
-#else
-#ifdef DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST
-        if(durable_pairing_&&durable_device_link_){
-            auto* previous=button(content_,16,247,w-32,57,has_linked_public_view_?"Last response":"No response yet",203,this,clicked);
-            if(!has_linked_public_view_)lv_obj_add_state(previous,LV_STATE_DISABLED);
-        }else
-#endif
-        button(content_, 16, 247, w - 32, 57, "Explore sample display", 203, this, clicked);
-#endif
-        button(content_,16,312,w-32,44,"Daily reports",603,this,clicked);
+    } else if (page_ == Page::Apps || page_==Page::ManageApps) {
+        render_apps(w,page_==Page::ManageApps);
     } else if (page_ == Page::Cost) {
         title("Print cost", "A local material estimate.");
         auto* c = box(content_, 16, 96, w - 32, 129, surface);
@@ -1570,20 +1658,29 @@ void DotDockHome::render() {
         button(content_,16,has_display?284:262,w-32,has_display?44:48,"Connection details",303,this,clicked);
         if(!has_display)label(content_,20,321,w-40,"No account credentials on this device.",16,teal);
     } else if (page_ == Page::Generated) {
-        auto view_title = generated_.title();
+        auto view_title = opened_app_>=0?saved_apps_[opened_app_].title:generated_.title();
 #ifdef DOTDOCK_SYNTHETIC_DEMO
         if (view_title.starts_with("SAMPLE: ")) view_title.erase(0, 8);
 #endif
-        label(content_, 20, 12, w - 40, view_title.empty() ? "View unavailable" : view_title, 28);
-        auto* area = box(content_, 16, 55, w - 32, 263, bg, 0);
-        lv_obj_add_flag(area, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_scroll_dir(area, LV_DIR_VER);
-        generated_.render(area);
-        lv_obj_set_scrollbar_mode(area, LV_SCROLLBAR_MODE_ON);
-        lv_obj_set_style_width(area, 3, LV_PART_SCROLLBAR);
-        lv_obj_set_style_bg_color(area, aurora::rgb(teal), LV_PART_SCROLLBAR);
-        lv_obj_update_layout(area);
-        if (lv_obj_get_scroll_bottom(area)>0) label(content_, 20, 323, w - 40, "Swipe up for more", 16, muted, true);
+        label(content_,20,12,w-40,view_title.empty()?"View unavailable":view_title,28);
+        const bool snapshot=opened_app_>=0;
+        const bool offer=app_offer_until_&&!pending_app_.spec.empty();
+        if(snapshot){
+            const auto& saved=saved_apps_[opened_app_];
+            const auto stamp=dotdock::utc_string(saved.issued/1000);
+            label(content_,20,49,w-40,"Snapshot · "+stamp.substr(0,16)+"Z",16,muted);
+        }
+        const auto y=snapshot?80:55;
+        auto* area=box(content_,16,y,w-32,(snapshot||offer)?(258-y):263,bg,0);
+        lv_obj_add_flag(area,LV_OBJ_FLAG_SCROLLABLE);lv_obj_set_scroll_dir(area,LV_DIR_VER);
+        if(snapshot&&generated_.title().empty())label(area,4,16,w-40,"Snapshot expired or clock unavailable. Ask Dot again for a fresh view.",16,muted);
+        else generated_.render(area);
+        lv_obj_set_scrollbar_mode(area,LV_SCROLLBAR_MODE_AUTO);lv_obj_update_layout(area);
+        if(snapshot||offer){
+            auto* b=button(content_,16,276,w-32,46,snapshot?"Remove from Apps":"Save to Apps",snapshot?894:893,this,clicked,snapshot?surface:teal);
+            if(apps_busy_)lv_obj_add_state(b,LV_STATE_DISABLED);
+            label(content_,20,327,w-40,apps_note_.empty()?(snapshot?"Saved only · ask again to refresh":"Save this public snapshot locally"):apps_note_,14,muted,true);
+        }else if(lv_obj_get_scroll_bottom(area)>0)label(content_,20,323,w-40,"Swipe up for more",16,muted,true);
     } else {
         title("Connection details", "Advanced status");
 #ifdef DOTDOCK_APPLIANCE_DURABLE

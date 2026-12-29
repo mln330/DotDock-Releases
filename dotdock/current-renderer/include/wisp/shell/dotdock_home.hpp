@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <array>
 #include <functional>
 #include <vector>
 #include <atomic>
@@ -61,6 +62,15 @@ public:
     bool pairing_qa_view(unsigned generation,std::string_view view);
     // Caller must establish owner authorization before supplying a real view.
     Result<void> show_view(std::string_view spec);
+    struct SavedApp { std::string title, spec; uint64_t issued=0; };
+    using SavedApps=std::array<SavedApp,3>;
+    enum class AppsAction { Hide, Save, Remove };
+    // UI callback only queues a local mutation; the durable worker owns flash.
+    using AppsRequest=std::function<bool(AppsAction,unsigned,unsigned,SavedApp)>;
+    void set_apps_manager(AppsRequest);
+    void set_apps_state(unsigned hidden,SavedApps apps,unsigned generation,bool linked,
+                        uint64_t trusted_now,std::string note={});
+    Result<void> show_public_view(std::string_view spec,uint64_t issued,unsigned ttl_ms);
     void set_identity(std::string name, uint32_t accent = 0x73BDB1);
     // Data-only snapshot; the calling transport must authenticate the owner. No request/action is made here.
     struct WorkEntry { std::string title, detail; bool blocked = false; };
@@ -94,12 +104,25 @@ public:
     bool ptt_update(unsigned generation,unsigned update,std::string_view text={});
 
 private:
-    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp };
+    enum class Page { Home, Apps, Updates, Settings, Cost, Timer, Details, Generated, Work, Blockers, Daily, ReportDetail, Reminders, Actions, MessageUpdates, ItemDetail, Completed, Pairing, DisplaySettings, ScreenTimeout, TextSize, UnlinkConfirm, SiteEntry, SiteReview, SoftwareUpdate, SiteHelp, ManageApps };
     static void clicked(lv_event_t* event);
     void finish_native_audio_recording();
     static void site_text_changed(lv_event_t* event);
     void action(unsigned id);
     void render();
+    void render_apps(int width,bool manage);
+    void clear_app_reply();
+    void clear_saved_apps();
+    void app_change(AppsAction,unsigned,SavedApp);
+    uint64_t app_now() const;
+    AppsRequest apps_request_;
+    SavedApps saved_apps_{};
+    SavedApp pending_app_{};
+    unsigned apps_hidden_=0,apps_generation_=0;
+    bool apps_linked_=false,apps_busy_=false;
+    int opened_app_=-1;
+    uint64_t app_offer_until_=0,apps_clock_=0,apps_clock_mono_=0;
+    std::string apps_note_;
     void begin_sample();
     void refresh_header(uint64_t now);
     void render_work_summary(int width);

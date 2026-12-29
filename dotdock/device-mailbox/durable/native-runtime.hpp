@@ -38,6 +38,7 @@ class NativeRuntime {
 #endif
  bool isLinked()const;
  std::string linkedBox()const;
+ std::string appScope()const;
  bool waitingVoice()const{return waitingVoice_;}
  bool takeStatusDenied(){const bool denied=statusDenied_||(client_.takeStatusDenied()&&nativeAudioEnabled());statusDenied_=false;if(denied){workExpires_=0;dashboardShown_=false;}return denied;}
 };

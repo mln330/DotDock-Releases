@@ -8,5 +8,5 @@ export function publicView(v,req){
   else if(n?.type==='rows'){if(!exact(n,['type','children'])||!Array.isArray(n.children)||n.children.length<1||n.children.length>6)throw Error('denied');for(const r of n.children)if(!exact(r,['type','icon','label','primary','secondary'])||r.type!=='row'||!icons.has(r.icon)||!publicText(r.label,30)||!publicText(r.primary,24)||!publicText(r.secondary,24))throw Error('denied')}
   else throw Error('denied');
  }
- return {version:2,view_id:'voice-'+req,title:v.title,nodes:v.nodes};
+ return {version:2,view_id:'voice-'+req,title:v.title,nodes:[{type:'text',text:'Public information'},...v.nodes]};
 }

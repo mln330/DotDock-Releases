@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {publicView} from './public-view.mjs';
+const req='1'.repeat(32);
+const hero={type:'hero',icon:'sun',label:'Forecast',value:'43 F',detail:'Example'};
+const publicOnly=publicView({title:'Weather',nodes:[hero]},req);
+assert.equal(publicOnly.view_id,'voice-'+req);
+assert.deepEqual(publicOnly.nodes,[{type:'text',text:'Public information'},hero]);
+assert.throws(()=>publicView({title:'Weather',nodes:[{type:'text',text:'Public information'},hero]},req));
+assert.throws(()=>publicView({title:'Weather',nodes:[{...hero,value:'https://example.com'}]},req));
+assert.throws(()=>publicView({title:'Weather',nodes:[{...hero,private:true}]},req));
+console.log('PASS backward-compatible explicit public marker; raw caller cannot supply a marker, extra fields, or URL.');

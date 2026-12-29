@@ -10,6 +10,7 @@
 #endif
 #include "wisp/shell/dotdock_scene.hpp"
 #include "wisp/shell/dotdock_home.hpp"
+#include "wisp/shell/dotdock_public_app.hpp"
 namespace ddprod {
 #if CONFIG_IDF_TARGET_ESP32S3
 // No text, IDs, account fields, keys, addresses, audio lengths or wire data.
@@ -48,6 +49,7 @@ void NativeRuntime::cancelEnrollment(){enrollment_.cancelPending();}
 EnrollmentStep NativeRuntime::enrollmentStep()const{return enrollment_.step();}
 bool NativeRuntime::isLinked()const{return link_.active()&&!unlinkWriteFailed();}
 std::string NativeRuntime::linkedBox()const{const auto* l=link_.linked();return l?tohex(l->box):std::string{};}
+std::string NativeRuntime::appScope()const{const auto* l=link_.linked();return l&&isLinked()?tohex(l->owner)+tohex(l->site)+tohex(l->box):std::string{};}
 bool NativeRuntime::pushToTalk(){const auto now=time_?time_():0;if(!now||!isLinked()||!client_.requestVoice(now))return false;waitingVoice_=true;renderConfirmed_=false;next_=now+2000;return true;}
 bool NativeRuntime::submitNativeAudio(std::span<uint8_t> wav){
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -114,6 +116,9 @@ bool NativeRuntime::renderPrivate(wisp::shell::DotDockHome& home,std::string_vie
  }
  // The caller must wait for actual frame completion before renderedVoice().
  if(!waitingVoice_||expiry-now>120000)return false;
+ auto p=wisp::from_json(view,12);const auto* id=p&&p.value().type()==wisp::Value::Type::Map?p.value().find("view_id"):nullptr;
+ if(id&&id->type()==wisp::Value::Type::String&&id->as_string()=="voice-"+std::string(client_.pendingRequest())&&wisp::shell::dotdock::public_snapshot(view))
+  return bool(home.show_public_view(view,issued,static_cast<unsigned>(expiry-now)));
  return bool(home.show_view(view));
 }
 #if CONFIG_IDF_TARGET_ESP32S3 && defined(DOTDOCK_HEADLESS_DURABLE_PUBLIC_TEST)

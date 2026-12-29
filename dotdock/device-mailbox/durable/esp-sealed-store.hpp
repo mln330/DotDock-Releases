@@ -44,15 +44,15 @@ inline bool psaAeadKey(const Key& k,psa_key_usage_t usage,psa_key_id_t& h){
  const auto r=psa_import_key(&a,k.data(),k.size(),&h);psa_reset_key_attributes(&a);return r==PSA_SUCCESS;
 }
 inline bool espSeal(const Key& k,std::span<const uint8_t,12> iv,std::string_view aad,std::span<const uint8_t> plain,std::span<uint8_t> cipher,std::span<uint8_t,16> tag){
- if(cipher.size()!=plain.size()||plain.empty()||plain.size()>256)return false;
+ if(cipher.size()!=plain.size()||plain.empty()||plain.size()>3400)return false;
  psa_key_id_t h=0;if(!psaAeadKey(k,PSA_KEY_USAGE_ENCRYPT,h))return false;
- std::array<uint8_t,272> out{};size_t len=0;const auto status=psa_aead_encrypt(h,PSA_ALG_GCM,iv.data(),iv.size(),reinterpret_cast<const uint8_t*>(aad.data()),aad.size(),plain.data(),plain.size(),out.data(),out.size(),&len);const auto destroyed=psa_destroy_key(h);
+ std::vector<uint8_t> out(plain.size()+16);size_t len=0;const auto status=psa_aead_encrypt(h,PSA_ALG_GCM,iv.data(),iv.size(),reinterpret_cast<const uint8_t*>(aad.data()),aad.size(),plain.data(),plain.size(),out.data(),out.size(),&len);const auto destroyed=psa_destroy_key(h);
  const bool ok=status==PSA_SUCCESS&&destroyed==PSA_SUCCESS&&len==plain.size()+16;if(ok){std::copy_n(out.begin(),plain.size(),cipher.begin());std::copy_n(out.begin()+plain.size(),16,tag.begin());}wipe(out);return ok;
 }
 inline bool espUnseal(const Key& k,std::span<const uint8_t,12> iv,std::string_view aad,std::span<const uint8_t> cipher,std::span<const uint8_t,16> tag,std::span<uint8_t> plain){
- if(cipher.size()!=plain.size()||plain.empty()||plain.size()>256)return false;
+ if(cipher.size()!=plain.size()||plain.empty()||plain.size()>3400)return false;
  psa_key_id_t h=0;if(!psaAeadKey(k,PSA_KEY_USAGE_DECRYPT,h))return false;
- std::array<uint8_t,272> wire{};std::copy(cipher.begin(),cipher.end(),wire.begin());std::copy(tag.begin(),tag.end(),wire.begin()+cipher.size());size_t len=0;
+ std::vector<uint8_t> wire(cipher.size()+16);std::copy(cipher.begin(),cipher.end(),wire.begin());std::copy(tag.begin(),tag.end(),wire.begin()+cipher.size());size_t len=0;
  const auto status=psa_aead_decrypt(h,PSA_ALG_GCM,iv.data(),iv.size(),reinterpret_cast<const uint8_t*>(aad.data()),aad.size(),wire.data(),cipher.size()+tag.size(),plain.data(),plain.size(),&len);const auto destroyed=psa_destroy_key(h);wipe(wire);
  const bool ok=status==PSA_SUCCESS&&destroyed==PSA_SUCCESS&&len==plain.size();if(!ok)wipe(plain);return ok;
 }

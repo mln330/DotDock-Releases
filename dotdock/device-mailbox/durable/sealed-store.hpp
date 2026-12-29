@@ -25,17 +25,18 @@ class SealedRecords {
  public:
  SealedRecords(BlobStore& raw,SealCrypto c,bool rootVerified):raw_(raw),crypto_(std::move(c)),rootVerified_(rootVerified){}
  bool available()const{return rootVerified_&&raw_.available()&&crypto_.derive&&crypto_.random&&crypto_.encrypt&&crypto_.decrypt;}
- static bool known(std::string_view name){return name=="dd_link_s1"||name=="dd_wifi_s1"||name=="dd_origin_s1";}
+ static bool known(std::string_view name){return name=="dd_link_s1"||name=="dd_wifi_s1"||name=="dd_origin_s1"||name=="dd_app_hide"||name=="dd_app_0_s1"||name=="dd_app_1_s1"||name=="dd_app_2_s1";}
+ static size_t maxPlain(std::string_view name){return name=="dd_app_0_s1"||name=="dd_app_1_s1"||name=="dd_app_2_s1"?3400:256;}
  bool makeKey(std::string_view name,Key& key){return available()&&known(name)&&crypto_.derive("dotdock/nvs/aes256gcm/v1/"+std::string(name),key)&&nonzero(key);}
  LoadResult load(std::string_view name,std::span<uint8_t> out){
-  wipe(out);if(!available()||!known(name)||out.empty()||out.size()>256)return LoadResult::Error;
+  wipe(out);if(!available()||!known(name)||out.empty()||out.size()>maxPlain(name))return LoadResult::Error;
   std::vector<uint8_t> wire(4+12+out.size()+16);const auto r=raw_.load(name,wire);
   if(r!=LoadResult::Found){wipe(wire);return r;}
   if(wire[0]!='D'||wire[1]!='D'||wire[2]!='S'||wire[3]!=1){wipe(wire);return LoadResult::Error;}
   Key k{};const bool ok=makeKey(name,k)&&crypto_.decrypt(k,std::span<const uint8_t,12>(wire.data()+4,12),"dotdock/nvs/record/v1/"+std::string(name),std::span<const uint8_t>(wire.data()+16,out.size()),std::span<const uint8_t,16>(wire.data()+16+out.size(),16),out);wipe(k);wipe(wire);if(!ok){wipe(out);return LoadResult::Error;}return LoadResult::Found;
  }
  bool replace(std::string_view name,std::span<const uint8_t> plain){
-  if(!available()||!known(name)||plain.empty()||plain.size()>256)return false;
+  if(!available()||!known(name)||plain.empty()||plain.size()>maxPlain(name))return false;
   std::vector<uint8_t> wire(4+12+plain.size()+16);wire[0]='D';wire[1]='D';wire[2]='S';wire[3]=1;Key k{};
   const auto iv=std::span<uint8_t,12>(wire.data()+4,12);
   const bool ok=makeKey(name,k)&&crypto_.random(iv)&&nonzero(iv)&&crypto_.encrypt(k,iv,"dotdock/nvs/record/v1/"+std::string(name),plain,std::span<uint8_t>(wire.data()+16,plain.size()),std::span<uint8_t,16>(wire.data()+16+plain.size(),16))&&raw_.replace(name,wire);

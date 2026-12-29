@@ -5,6 +5,9 @@
 #include "appliance_ota.hpp"
 #include "native-runtime.hpp"
 #include "esp-sealed-store.hpp"
+#include "pinned-app-store.hpp"
+#include "wisp/shell/dotdock_public_app.hpp"
+#include "wisp/core/storage_worker.hpp"
 #ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
 #include "sealed-origin.hpp"
 #include "esp_system.h"
@@ -48,6 +51,8 @@ constexpr std::string_view ProtectedWorkOrigin{};
 constexpr unsigned Slot=DOTDOCK_DURABLE_ROOT_SLOT;
 struct Command{Action action;unsigned generation;};
 QueueHandle_t queue=nullptr;
+struct AppsCommand { Home::AppsAction action;unsigned index,generation;Home::SavedApp app;};
+QueueHandle_t appsQueue=nullptr;
 #ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
 struct OriginCommand{std::array<char,161> origin{};};
 QueueHandle_t originQueue=nullptr;
@@ -153,6 +158,91 @@ bool render(wisp::app::App& app,ddprod::NativeRuntime& runtime,std::string_view 
  });
  return result;
 }
+// Only the runtime worker owns the scope and command queue. The storage worker
+// performs the bounded sealed-record I/O; UI never handles an owner identifier.
+class AppLibrary {
+ wisp::app::App& app_;ddprod::PinnedAppStore store_;ddprod::Apps apps_{};
+ std::string scope_;unsigned generation_=0,hidden_=0;bool initialized_=false,clockKnown_=false;
+ template<class F> bool flash(F&& f) {
+  const auto result=wisp::core::call_on_worker<bool>(app_.storage_worker(),[&]{return wisp::Result<bool>::ok(f());});
+  return result&&result.value();
+ }
+ bool valid(const ddprod::PinnedApp& a) {
+  if(a.spec.empty())return true; // previously expired public title only
+  auto parsed=wisp::shell::dotdock::validate_scene(a.spec);
+  const auto* title=parsed?parsed.value().find("title"):nullptr;
+  return wisp::shell::dotdock::public_snapshot(a.spec)&&title&&title->type()==wisp::Value::Type::String&&title->as_string()==a.title;
+ }
+ void publish(uint64_t now,std::string note={}) {
+  Home::SavedApps visible{};
+  for(unsigned i=0;i<visible.size();++i)visible[i]={apps_[i].title,ddprod::freshApp(apps_[i].issued,now)?apps_[i].spec:std::string{},apps_[i].issued};
+  const bool linked=!scope_.empty()&&!unlinkRequested.load();
+  app_.ui()->run_blocking([&]{if(auto* h=panel(app_))h->dotdock_panel().set_apps_state(hidden_,std::move(visible),generation_,linked,now,std::move(note));});
+ }
+ public:
+ AppLibrary(wisp::app::App& app,ddprod::SealedRecords& records):app_(app),store_(records){}
+ void clear(uint64_t now) {
+  scope_.clear();++generation_;for(auto& a:apps_){for(volatile char& c:a.spec)c=0;a={};}
+  const bool ok=flash([&]{return store_.clear();});publish(now,ok?"":"Could not erase saved apps; hidden.");
+ }
+ void sync(ddprod::NativeRuntime& runtime,uint64_t now){
+  auto scope=runtime.appScope();
+  if(!initialized_||scope!=scope_){
+   const bool first=!initialized_;initialized_=true;clockKnown_=now!=0;
+   for(auto& a:apps_){for(volatile char& c:a.spec)c=0;a={};}
+   scope_=std::move(scope);++generation_;
+   bool ok=flash([&]{
+    if(first)hidden_=store_.hidden();
+    if(scope_.empty())return store_.clear();
+    bool good=true;
+    for(unsigned i=0;i<apps_.size();++i){
+     auto found=store_.load(i,scope_,apps_[i]);
+     if(found==ddprod::LoadResult::Error||(found==ddprod::LoadResult::Found&&!valid(apps_[i]))){
+      apps_[i]={};good=store_.remove(i)&&good;
+     }
+     if(now&&!apps_[i].spec.empty()&&!ddprod::freshApp(apps_[i].issued,now)){
+      apps_[i].spec.clear();good=store_.save(i,scope_,apps_[i])&&good;
+     }
+    }return good;
+   });
+   if(!ok){for(auto& a:apps_)a={};}
+   // The verified runtime owns this link state; update it before the app list.
+   app_.ui()->run_blocking([&]{if(auto* h=panel(app_))h->dotdock_panel().set_durable_device_link(!scope_.empty());});
+   publish(now,ok?"":"Saved apps unavailable.");
+  }else if(!scope_.empty()&&now){
+   bool changed=!clockKnown_;clockKnown_=true;
+   bool ok=true;for(unsigned i=0;i<apps_.size();++i)if(!apps_[i].spec.empty()&&!ddprod::freshApp(apps_[i].issued,now)){
+    for(volatile char& c:apps_[i].spec)c=0;
+    apps_[i].spec.clear();
+    ok=flash([&]{return store_.save(i,scope_,apps_[i]);})&&ok;changed=true;
+   }
+   if(changed)publish(now,ok?"":"Expired snapshot hidden.");
+  }
+ }
+ void service(ddprod::NativeRuntime& runtime,uint64_t now){
+  AppsCommand* raw=nullptr;
+  while(appsQueue&&xQueueReceive(appsQueue,&raw,0)==pdTRUE){
+   std::unique_ptr<AppsCommand> c(raw);if(!c)continue;
+   bool ok=false;
+   if(c->generation==generation_&&!unlinkRequested.load()&&!runtime.unlinkPending()&&!runtime.unlinkWriteFailed()){
+    if(c->action==Home::AppsAction::Hide&&c->index<=15){
+     ok=flash([&]{return store_.hide(c->index);});if(ok)hidden_=c->index;
+    }else if(!scope_.empty()&&scope_==runtime.appScope()&&c->index<apps_.size()){
+     if(c->action==Home::AppsAction::Remove){ok=flash([&]{return store_.remove(c->index);});if(ok)apps_[c->index]={};}
+     else if(c->action==Home::AppsAction::Save){
+      ddprod::PinnedApp candidate{std::move(c->app.title),std::move(c->app.spec),c->app.issued};
+      if(!candidate.spec.empty()&&now>=candidate.issued&&now-candidate.issued<=120000&&valid(candidate)){
+       ok=flash([&]{return store_.save(c->index,scope_,candidate);});if(ok)apps_[c->index]=std::move(candidate);
+      }
+      for(volatile char& ch:candidate.spec)ch=0;
+     }
+    }
+   }
+   for(volatile char& ch:c->app.spec)ch=0;
+   if(!unlinkRequested.load())publish(now,ok?(c->action==Home::AppsAction::Save?"Saved to Apps":"Saved"):"Could not save app. Try again.");
+  }
+ }
+};
 void run(void* raw){
  auto& app=*static_cast<wisp::app::App*>(raw);
  nvs_handle_t nvs=0;
@@ -179,7 +269,7 @@ void run(void* raw){
  // confirmed Site. The independently owner-scoped backend still has to attest
  // hardware, grant each data scope, and arm voice; selection grants nothing.
  ddprod::NativeRuntime runtime(linkStore,selectedOrigin,[&app]{return trustedNow(app);},approvedOrigin,dashboardEnabled);
- linked(app,runtime.restore());auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false;uint64_t nextPlayback=0;
+ linked(app,runtime.restore());AppLibrary apps(app,records);auto seen=runtime.enrollmentStep();unsigned generation=0;bool rendered=false,painted=false;uint64_t nextPlayback=0;
  std::string pending;
  if(runtime.nativeAudioEnabled()){
   captureResults=xQueueCreate(1,sizeof(CapturePacket*));
@@ -198,6 +288,13 @@ void run(void* raw){
  });
 #endif
  if(runtime.nativeAudioEnabled()&&captureTask)if(auto* h=panel(app))h->dotdock_panel().set_native_audio_gesture(audioGesture);
+ if(appsQueue)if(auto* h=panel(app))h->dotdock_panel().set_apps_manager([](Home::AppsAction action,unsigned index,unsigned generation,Home::SavedApp item){
+  auto* command=new(std::nothrow) AppsCommand{action,index,generation,std::move(item)};
+  if(!command)return false;
+  if(xQueueSend(appsQueue,&command,0)==pdTRUE)return true;
+  for(volatile char& c:command->app.spec)c=0;
+  delete command;return false;
+ });
  if(auto* h=panel(app))h->dotdock_panel().set_software_update([]{
   const auto status=ota_snapshot();
   return Home::SoftwareUpdateStatus{
@@ -214,6 +311,7 @@ void run(void* raw){
     return ota_request(action==Home::SoftwareUpdateAction::Install);
  });
  });
+ apps.sync(runtime,trustedNow(app));
  bool unlinking=runtime.unlinkPending();
  if(unlinking)unlinkUi(app,Home::UnlinkUi::Pending);
  for(;;){
@@ -222,6 +320,7 @@ void run(void* raw){
    nativeReady.store(false);unsigned held=1;captureState.compare_exchange_strong(held,3);
    for(volatile char& ch:pending){ch=0;}pending.clear();rendered=painted=false;nextPlayback=0;
    unlinking=true;
+   apps.clear(trustedNow(app));
    unlinkUi(app,runtime.beginUnlink()?Home::UnlinkUi::Pending:Home::UnlinkUi::Failed);
   }
   Command c{};
@@ -262,6 +361,7 @@ void run(void* raw){
    }
    vTaskDelay(pdMS_TO_TICKS(250));continue;
   }
+  apps.sync(runtime,trustedNow(app));apps.service(runtime,trustedNow(app));
   const bool otaIdle=!unlinkRequested.load()&&!runtime.unlinkPending()&&!runtime.unlinkWriteFailed()&&!runtime.waitingVoice()&&
       (!runtime.nativeAudioEnabled()||!captureInFlight.load())&&
       (seen==ddprod::EnrollmentStep::Idle||seen==ddprod::EnrollmentStep::Active||seen==ddprod::EnrollmentStep::Failed);
@@ -333,10 +433,11 @@ void start_durable(wisp::app::App& app){
 #endif
  if(!securePanelReady()){printf("DotDock secure boot/root/storage not commissioned; private link unavailable\n");return;}
  queue=xQueueCreate(6,sizeof(Command));if(!queue)return;
+ appsQueue=xQueueCreate(1,sizeof(AppsCommand*));if(!appsQueue){vQueueDelete(queue);queue=nullptr;return;}
 #ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
- originQueue=xQueueCreate(1,sizeof(OriginCommand));if(!originQueue){vQueueDelete(queue);queue=nullptr;return;}
+ originQueue=xQueueCreate(1,sizeof(OriginCommand));if(!originQueue){vQueueDelete(queue);queue=nullptr;vQueueDelete(appsQueue);appsQueue=nullptr;return;}
 #endif
- if(xTaskCreate(run,"dd_durable",16384,&app,4,nullptr)!=pdPASS){vQueueDelete(queue);queue=nullptr;
+ if(xTaskCreate(run,"dd_durable",16384,&app,4,nullptr)!=pdPASS){vQueueDelete(queue);queue=nullptr;vQueueDelete(appsQueue);appsQueue=nullptr;
 #ifdef DOTDOCK_OWNER_GATEWAY_SELECTION
   vQueueDelete(originQueue);originQueue=nullptr;
 #endif
