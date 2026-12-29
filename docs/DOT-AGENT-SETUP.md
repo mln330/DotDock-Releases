@@ -2,6 +2,8 @@
 
 ## Start here: first-time owner setup
 
+**Dot agents:** follow the [first-time agent quickstart](DOT-AGENT-QUICKSTART.md) for the exact Site bootstrap, worker, pairing and event subscription order before using the full checklist below.
+
 1. Power on the precommissioned physical DotDock with USB-C. Choose **Set up Wi-Fi**, select your network and enter its password on the device, then **Return to DotDock**. There is no computer required.
 2. On Home, choose **Choose account Site** (no Site saved) or **Link your Dot** (Site already saved). On guide-first firmware the screen titled **Set up with your Dot** always shows the public setup-guide QR first, not a login or pairing offer. Scan it with your phone and copy this page address. If a Site is saved, choose **Enter new Site** for step 4 after your own Dot is ready; choose **Use saved Site** only if your own Dot gave you that exact saved address. Review the complete address (scroll if needed), and do not proceed to pairing with a former owner's Site. On older firmware that immediately opens a sign-in page, cancel pairing and open **Setup → Connection details → Change account Site**, or open this public guide directly.
 3. Open [ChatGPT](https://chatgpt.com/) and select **your own Dot conversation**. Paste the URL of this guide and the following request:
