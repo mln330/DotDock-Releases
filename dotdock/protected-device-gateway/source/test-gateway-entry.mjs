@@ -74,6 +74,12 @@ assert.equal(db.prepare('SELECT COUNT(*) AS n FROM protected_dashboard_view').ge
 env.DD_HARDWARE_ATTESTATION_DIGEST=rnd(32);assert.equal((await post('/durable/device/read',read())).status,403);
 assert((await parse(await mcp('revoke_protected_work_feed',{box}))).revoked);assert.equal((await post('/durable/device/read',read())).status,403);
 console.log('PASS full isolated gateway entry: locked/bootstrap/active, pairing, separate consent and hardware gates, encrypted native status, no browser dashboard/mirror/phone audio or synthetic routes, revoke cleanup. Platform identity simulated, no live user data.');
+
+for(const [flag,expected] of [[undefined,false],['off',false],['on',true],['invalid',false]]){
+ if(flag===undefined)delete env.DD_SPOKEN_ANSWERS;else env.DD_SPOKEN_ANSWERS=flag;
+ assert.equal((await parse(await mcp('get_device_link_status'))).spoken_answers_enabled,expected);
+}
+console.log('PASS actual gateway defaults spoken output OFF; explicit on only');
 // Default mode is the existing worker, never paid API. Invalid explicit API
 // configuration fails closed; only a separately scoped host config exposes
 // transcription. Unknown event, wrong owner, and external worker routes deny

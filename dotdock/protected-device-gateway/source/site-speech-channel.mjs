@@ -52,6 +52,7 @@ export class SiteSpeechChannel{
  }
  async publishAudio(owner,box,request,view,spoken){
   const r=await this.check(owner,box,request),receipt=await this.reply.publishPublic(owner,request,view,spoken,true,Date.now());
+  if(receipt.audio_required===false)return {...receipt,audio_ready:false};
   let wav;
   try{
    await this.check(owner,box,request,r);await this.budget(r,'tts');

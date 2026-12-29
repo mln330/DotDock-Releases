@@ -53,6 +53,7 @@ export class NativeAudioChannel {
  async playback(a,now=Date.now()){
   must(exact(a,['box','request_id','ts','nonce','proof']));
   const {r,k}=await this.proof('playback',a,now);
+  await this.reply.suppressPending(r,now);
   return this.playbackWire(r,k,a,now)
  }
  // Distinct proof domain preserves old clients: only explicit v2 poll can
@@ -60,6 +61,7 @@ export class NativeAudioChannel {
  async playbackPoll(a,now=Date.now()){
   must(exact(a,['box','request_id','ts','nonce','proof']));
   const {r,k}=await this.proof('playback-poll',a,now);
+  await this.reply.suppressPending(r,now);
   const stage=await this.reply.playbackState(r.owner,r.request_id,now);
   if(stage!=='unavailable')must(await this.events.permitsContext(r.box,r.request_id));
   if(stage==='ready')return {status:200,wire:await this.playbackWire(r,k,a,now,true)};

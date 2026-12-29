@@ -71,7 +71,8 @@ export default {async fetch(req,env){
   const api=active&&apiMode?await siteSpeechConfig(env):null;
   const oldWorker=active&&workerMode&&h(env.DD_WORKER_ID,32)&&h(env.DD_WORKER_KEY,64)&&h(env.DD_WORKER_RECIPIENT,130)?{keyId:env.DD_WORKER_ID,key:env.DD_WORKER_KEY,recipient:env.DD_WORKER_RECIPIENT}:null;
   const worker=api?.worker??oldWorker;
-  const voice=worker?new DurableVoice(env.DB,env.DD_WRAP,env.DD_ORIGIN,worker):null,reply=worker?new DurableReply(env.DB,env.DD_WRAP,env.DD_ORIGIN,worker):null,events=worker&&h(env.DD_EVENT_WRAP,64)?new DurableEvents({db:env.DB,origin:env.DD_ORIGIN,wrap:env.DD_EVENT_WRAP,providerFetch:(url,opts)=>globalThis.fetch(url,opts)}):null;
+  const spokenAnswers=env.DD_SPOKEN_ANSWERS==='on';
+  const voice=worker?new DurableVoice(env.DB,env.DD_WRAP,env.DD_ORIGIN,worker):null,reply=worker?new DurableReply(env.DB,env.DD_WRAP,env.DD_ORIGIN,worker,spokenAnswers):null,events=worker&&h(env.DD_EVENT_WRAP,64)?new DurableEvents({db:env.DB,origin:env.DD_ORIGIN,wrap:env.DD_EVENT_WRAP,providerFetch:(url,opts)=>globalThis.fetch(url,opts)}):null;
   const siteSpeech=api&&voice&&reply&&events?new SiteSpeechChannel({db:env.DB,origin:env.DD_ORIGIN,voice,reply,events,config:api,authorize:async r=>attested(env,r)}):null;
   // Host-controlled evidence is independent of owner request body, not a
   // claimed device flag or approval fabricated by a remote API caller.
@@ -96,7 +97,7 @@ export default {async fetch(req,env){
    if(active&&events&&['events/list','events/subscribe','events/unsubscribe'].includes(q.method))return json(await durableEventMcp({req,body:q,ownerSecret:env.DD_OWNER_SECRET,origin:env.DD_ORIGIN,resolvePlatformPrincipal:principal,events,resolvePairedBox:async o=>{if(!h(env.DD_ATTESTED_BOX,32))return null;const row=await store.row(env.DD_ATTESTED_BOX);return row.owner===o&&row.phase==='active'&&attested(env,row)?row.box:null},enabled:true}));
    must(q.method==='tools/call');const a=q.params?.arguments??{},name=q.params?.name;
    if(name===binding.name&&boot&&exact(a,[]))return replyReceipt({owner_scope:owner.owner});
-   if(name===linkStatus.name&&exact(a,[]))return replyReceipt({phase:mode,hardware_verified:active&&h(env.DD_HARDWARE_ATTESTATION_DIGEST,64)&&h(env.DD_ATTESTED_BOX,32),native_voice_configured:!!events,speech_provider:siteSpeech?'openai':oldWorker&&events?'worker':'disabled',work_scope_configured:!!projects&&h(env.DD_WORK_CONSENT_DIGEST,64),dashboard_scope_configured:dashboardConfigured});
+   if(name===linkStatus.name&&exact(a,[]))return replyReceipt({phase:mode,hardware_verified:active&&h(env.DD_HARDWARE_ATTESTATION_DIGEST,64)&&h(env.DD_ATTESTED_BOX,32),native_voice_configured:!!events,spoken_answers_enabled:spokenAnswers,speech_provider:siteSpeech?'openai':oldWorker&&events?'worker':'disabled',work_scope_configured:!!projects&&h(env.DD_WORK_CONSENT_DIGEST,64),dashboard_scope_configured:dashboardConfigured});
    must(active);
    if(voice)await voice.expireDue();
    if(name===list.name&&exact(a,[])){const x=await env.DB.prepare("SELECT box,activated_ms FROM durable_link WHERE owner=? AND phase='active' ORDER BY activated_ms DESC LIMIT 8").bind(owner.owner).all();return replyReceipt({devices:x.results??[]})}
@@ -136,7 +137,7 @@ export default {async fetch(req,env){
    return createNativeAudioHandler({origin:env.DD_ORIGIN,channel:audio,enabled:true})(req)
   }
   if(p==='/durable/worker/audio'){
-   must(oldWorker&&events&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));
+   must(spokenAnswers&&oldWorker&&events&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));
    const a={request_id:req.headers.get('x-dd-request'),spoken_digest:req.headers.get('x-dd-spoken'),ts:Number(req.headers.get('x-dd-ts')),nonce:req.headers.get('x-dd-nonce'),proof:req.headers.get('x-dd-proof')};
    const r=await voice.row(a.request_id,now);must(attested(env,r)&&await events.permitsContext(r.box,r.request_id));const raw=await bounded(req,320044,'audio/wav',now+12000);
    try{return json({ready:await reply.workerAudio(a,raw,Date.now())})}finally{raw.fill(0)}
@@ -170,7 +171,7 @@ export default {async fetch(req,env){
   }
   if(p==='/durable/worker/context'||p==='/durable/worker/claim'){
    must(oldWorker&&!req.headers.has('origin')&&!req.headers.has('sec-fetch-site'));const r=await voice.row(a.request_id,now);must(attested(env,r));
-   if(p.endsWith('/context')){const c=await voice.workerContext(a,now);must(await events.permitsContext(c.box,c.request_id));return json(c)}
+   if(p.endsWith('/context')){const c=await voice.workerContext(a,now);must(await events.permitsContext(c.box,c.request_id));await reply.suppressPending(r,now);return json({...c,...(!spokenAnswers?{audio_required:false}:{})})}
    must(await events.permitsClaim(r.box,r.request_id));const c=await voice.claim(a,now),b=c.binding,m=c.meta;
    return new Response(c.body,{headers:{...security,'Content-Type':'application/octet-stream','X-DD-Box':b.device,'X-DD-Request':c.request_id,'X-DD-Grant':m.grant,'X-DD-Scope':b.scope,'X-DD-Owner':b.owner,'X-DD-Expires':String(b.expires),'X-DD-Revision':String(b.revision),'X-DD-Epk':m.epk,'X-DD-Iv':m.iv,'X-DD-Length':String(m.length)}})
   }

@@ -25,7 +25,7 @@ deployment or permission to read any person's account.
 
 ### Optional API-credit speech
 
-The external speech worker remains the default. See [OpenAI speech provider](OPENAI-SPEECH.md) for the explicitly enabled Site-only ASR/TTS option, account/billing authorization, event-handler change, current runtime constraints, and validation/rollback checklist. No API calls occur in the default mode.
+The external speech worker remains the default. See [OpenAI speech provider](OPENAI-SPEECH.md) for the explicitly enabled Site-only ASR option (TTS remains optional and OFF by default), account/billing authorization, event-handler change, current runtime constraints, and validation/rollback checklist. No API calls occur in the default mode.
 
 
 ### Optional early voice wake
@@ -40,4 +40,22 @@ The additional device-authenticated `/durable/device/voice/request-intent-v2` ro
 
 ### Independent view acknowledgement and audio (dd8-1.0.7 and later)
 
-Update this same gateway before installing the signed firmware. The authenticated `/durable/device/voice/audio-playback-v2` route separates audio state from the display result and requires acknowledgement of the exact view before one-use audio consumption. Signed waiting receipts bind the exact request, owner/device/revision, original reply expiry and a fresh nonce; denial, ambiguous consumption or terminal unavailable does not authorize retry. Audio waiting is bounded to 30 seconds from receipt of the answer and never crosses the existing reply expiry. Older firmware retains the original native playback route. No D1 schema migration, speech worker or event handler change, new Site or data grant is introduced. The public-information marker continues to originate only from the gateway. The actual displayed view, explicit saved snapshot and physical audio must be verified separately.
+Update this same gateway before installing the signed firmware. The authenticated `/durable/device/voice/audio-playback-v2` route separates audio state from the display result and requires acknowledgement of the exact view before one-use audio consumption. Signed waiting receipts bind the exact request, owner/device/revision, original reply expiry and a fresh nonce; denial, ambiguous consumption or terminal unavailable does not authorize retry. Audio waiting is bounded to 30 seconds from receipt of the answer and never crosses the existing reply expiry. Older firmware retains the original native playback route. The original dd8 reply/audio separation needed no D1 schema migration, speech worker or event handler change, new Site or data grant. The later default-off policy below requires upgrading the worker and its exact handoff, not a new Site or subscription. The public-information marker continues to originate only from the gateway. The actual displayed view and explicit saved snapshot must be verified separately from audio. Speaker playback is required only if the owner explicitly enables spoken output.
+
+
+### Default-off spoken answers (all owner setups)
+
+Use the current visual-only-capable source. Missing, off or invalid
+`DD_SPOKEN_ANSWERS` is OFF; only exact `on` after explicit owner approval
+enables spoken answers. Older source lacking this setting must be upgraded.
+Verify authenticated owner status reports `spoken_answers_enabled:false`.
+The microphone and authorized ASR remain available. In OFF mode the existing
+public reply returns `audio_required:false` and empty `spoken_digest`;
+the worker receives the matching `visual_only:true` handoff and produces no
+TTS or upload. In separately approved Site API mode, synthesis is skipped.
+The actual hardware visual ACK still completes the request; a terminal
+omitted audio state is not proof of playback. Existing exact owner/device
+revision, grant, Site, subscription and schema are unchanged. Do not re-enable
+until any unobserved OFF transition has lasted the maximum 300-second request
+lease. See the [complete policy and exact handoff](../../docs/DOT-AGENT-SETUP.md#voice-output-policy-all-owners-including-first-time-setup).
+No new firmware is necessary.

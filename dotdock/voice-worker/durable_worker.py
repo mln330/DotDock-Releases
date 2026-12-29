@@ -72,6 +72,9 @@ class Worker:
             x=json.loads(r.read(2049))
         timing('HTTP context complete',started)
         if x['box']!=box or x['request_id']!=request or x['state'] not in ('uploaded','claimed') or not hexstr(x['owner'],64) or not hexstr(x['scope'],32) or not hexstr(x['grant'],32) or not isinstance(x['revision'],int) or x['revision']<3 or not millis()<x['expires']<=millis()+300000:raise ValueError('context')
+        audio_required=x.get('audio_required',True)
+        if not isinstance(audio_required,bool):raise ValueError('audio policy')
+        self.spoken_answers=audio_required
         return RequestBinding(self.origin,x['scope'],x['owner'],box,x['revision'],x['grant'],x['expires'],request),x['state']
     def active(self,b):
         try:
@@ -117,7 +120,7 @@ class Worker:
         finally:plain[:]=b'\0'*len(plain)
     def audio(self,box,request,spoken,expected,exact_binding=None):
         self.stage='audio_context';b,state=self.context(box,request)
-        if state!='claimed' or (exact_binding is not None and b!=exact_binding) or not isinstance(spoken,str) or not 0<len(spoken.encode('utf-8'))<=160 or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
+        if not getattr(self,'spoken_answers',True) or state!='claimed' or (exact_binding is not None and b!=exact_binding) or not isinstance(spoken,str) or not 0<len(spoken.encode('utf-8'))<=160 or hashlib.sha256(spoken.encode()).hexdigest()!=expected:raise ValueError('reply')
         self.stage='tts';t=time.perf_counter();out=speak(spoken);decode(out);timing('TTS local',t);digest=hashlib.sha256(out).hexdigest()
         self.stage='post_tts_guard'
         if not self.active(b):raise ValueError('revoked')
@@ -163,6 +166,12 @@ def duplex(w,prewake=False):
     remaining=max(0,(b.expires-millis())/1000)
     a=read_message(time.monotonic()+min(110,remaining))
     timing('answer handoff wait',waited)
+    # Explicit owner handoff after a verified visual-only publish receipt.
+    # No worker network mutation or TTS; the native render ACK completes it.
+    if set(a)=={'box','request_id','visual_only'}:
+        if a['box']!=b.device or a['request_id']!=b.request or a['visual_only'] is not True or millis()>=b.expires or getattr(w,'spoken_answers',True):raise ValueError('visual-only handoff')
+        timing('duplex total',started)
+        return {'visual_only':True}
     if set(a)!=set(('box','request_id','spoken','spoken_digest')) or a['box']!=b.device or a['request_id']!=b.request or not hexstr(a['spoken_digest'],64) or not isinstance(a['spoken'],str) or millis()>=b.expires:raise ValueError('exact reply fields')
     x=w.audio(b.device,b.request,a['spoken'],a['spoken_digest'],exact_binding=b)
     timing('duplex total',started)

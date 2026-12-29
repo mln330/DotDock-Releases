@@ -6,7 +6,7 @@ On an authenticated, successfully claimed recording the worker returns
 when it cannot recognize speech. The latter result is emitted only after the
 same post-recognition authorization check passes. The owner Dot should respond
 on that exact request with a brief "Didn't catch that; please try again" view
-and matching speech, not fabricate a transcript, retry the one-use claim, or
+with no spoken output by default, not fabricate a transcript, retry the one-use claim, or
 wait for timeout. Any nonzero/authorization failure still fails closed.
 `DD_TIMING=1` reports only duration and a broad signal band, not audio content.
 Quiet input gets bounded amplification while existing VAD/confidence gates
@@ -16,15 +16,20 @@ For lower per-request latency, use the one-shot `duplex` mode: start the worker
 with a private stdin pipe or disabled-echo terminal; send exactly one newline
 JSON object `{box,request_id}`. Read the verified claim result. After composing
 the public-information answer, publish it through the authenticated owner-only
-gateway tool. Only on an accepted receipt with the same request and exact
-spoken digest, send a second newline JSON `{box,request_id,spoken,spoken_digest}`.
-The worker verifies the original exact device, owner, pairing revision, grant,
-expiry and reply digest before uploading audio, and exits after that single
-request. It uses the existing HTTPS session and all original security checks;
+gateway tool. Spoken output is OFF by default. Verify accepted receipt with the
+same request, `audio_required:false` and empty `spoken_digest`; send exactly
+`{box,request_id,visual_only:true}` as the second newline JSON. The worker exits
+normally with `{"visual_only":true}`; do not call TTS or upload audio. Only
+after explicit owner opt-in and verified owner status
+`spoken_answers_enabled:true` may the successful legacy enabled receipt with
+the exact nonempty spoken digest be handed to the matching audio command
+`{box,request_id,spoken,spoken_digest}`. The worker verifies the original device,
+owner, pairing revision, grant, expiry and digest before uploading audio, and
+exits after that single request. It uses the existing HTTPS session and all original security checks;
 no daemon, retry of a spent claim, or additional model provider. On denied or
 ambiguous publish, close its input and do not upload. Batch tool operations to
-reduce scheduling overhead, and measure the event-to-audio-ready path including
-the Dot job startup separately from ASR/TTS. A short `answer handoff wait` result
+reduce scheduling overhead, and measure event-to-visual-reply including the Dot
+job startup separately from ASR; measure TTS only if explicitly enabled. A short `answer handoff wait` result
 measures control-plane delay rather than speech inference performance.
 
 
@@ -38,3 +43,19 @@ Verify the audited worker sets ORT_DISABLE_TELEMETRY=1 before any ONNX Runtime i
 ## v2 intent voice resilience
 
 For releases using the distinct authenticated request-intent-v2 route (dd7-1.0.6 and later), update both durable_worker.py and sealed_receiver.py before installing the firmware. The maximum accepted remaining grant lifetime is 300 seconds, while legacy/v1 leases remain 120 seconds. The existing prewake-duplex mode remains one-shot, with three 8-second readiness calls (24 seconds total), and uses only the existing narrow owner/device/revision binding. The additional pre-ASR authorization check after model initialization prevents recognition beginning when a cancellation/revocation occurred during model load. Reply spoken UTF-8 is capped at 160 bytes, and reply/audio validity never exceeds 120 seconds or the remaining request lease. No new provider or persistent worker; no retry after a consumed/denied claim or ambiguous publication. Longer lease tolerates delayed task scheduling but does not make it faster. Keep the same two telemetry opt-outs and owner-local configuration.
+
+
+## Default-off spoken answers (all owner setups)
+
+Upgrade the owner-specific gateway and matching worker before pairing or handling
+requests. Missing, off or invalid `DD_SPOKEN_ANSWERS` is OFF on the reviewed
+gateway; only exact `on` after explicit owner approval enables speech. Verify
+authenticated owner status reports `spoken_answers_enabled:false`, then use the
+exact visual-only receipt and worker handoff described above for every real
+request. Older source without this setting does not inherit the default.
+The compatible worker accepts only the exact authorized request and
+visual_only:true while gateway context audio_required is false. No TTS or audio
+upload occurs for that handoff. No firmware or schema migration, provider,
+new subscription or additional scope is needed. See
+[owner guide](../../docs/DOT-AGENT-SETUP.md#voice-output-policy-all-owners-including-first-time-setup)
+for mode changes, bounded expiry, and physical acceptance.
